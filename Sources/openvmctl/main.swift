@@ -83,7 +83,7 @@ case "set":
             args.append((key, .text(mode)))
         case "variable-store-path":
             args.append((key, .text(argv[i + 1])))
-        case "clipboard-sync":
+        case "clipboard-sync", "printing":
             guard ["on", "off"].contains(argv[i + 1]) else {
                 print(usage)
                 exit(2)

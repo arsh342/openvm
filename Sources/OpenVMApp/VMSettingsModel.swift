@@ -23,6 +23,8 @@ final class VMSettingsModel: ObservableObject {
     @Published var clipboardSync: Bool
     /// Whether files the guest sends are taken to the Mac.
     @Published var outbox: Bool
+    /// Whether the guest prints to the Mac's printers.
+    @Published var printing: Bool
     @Published private(set) var vm: VmSummary
     @Published private(set) var host: HostInfo?
     @Published private(set) var shares: [Share] = []
@@ -42,6 +44,7 @@ final class VMSettingsModel: ObservableObject {
         self.timezone = vm.timezone ?? ""
         self.clipboardSync = vm.clipboardSync
         self.outbox = vm.outbox
+        self.printing = vm.printing
     }
 
     /// What turning on Windows sound costs. Shown, and agreed to, before it is sent.
@@ -102,6 +105,7 @@ final class VMSettingsModel: ObservableObject {
         if !timezone.isEmpty, timezone != (vm.timezone ?? "") { out.append(("tz", .text(timezone))) }
         if clipboardSync != vm.clipboardSync { out.append(("clipboard-sync", .bool(clipboardSync))) }
         if outbox != vm.outbox { out.append(("outbox", .bool(outbox))) }
+        if printing != vm.printing { out.append(("printing", .bool(printing))) }
         return out
     }
 

@@ -22,6 +22,8 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
     public let clipboardSync: Bool
     /// Whether files the guest sends are taken to the Mac (on unless the host says otherwise).
     public let outbox: Bool
+    /// Whether the guest prints to the Mac's printers (on unless the host says otherwise).
+    public let printing: Bool
     /// A distribution's installer ISO is still attached to this VM.
     public let installerAttached: Bool
     /// When the VM was last started. Nil if never, or if the host is older than this field.
@@ -78,6 +80,11 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
             self.outbox = box
         } else {
             self.outbox = true
+        }
+        if case .bool(let on)? = fields.first(where: { $0.key == "printing" })?.value {
+            self.printing = on
+        } else {
+            self.printing = true  // as `VmRecord.printsJobs`
         }
     }
 }

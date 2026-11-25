@@ -141,3 +141,23 @@ struct VMSettingsOutboxTests {
         #expect(host.arg("set", "outbox") == .bool(false))
     }
 }
+
+@MainActor
+struct VMSettingsPrintingTests {
+    /// A host that sends no `printing` field is one from before the switch, where every Windows guest printed.
+    @Test func aRowWithoutThePrintingFieldPrints() {
+        #expect(FakeTransport.summary(state: "running").printing)
+        #expect(!FakeTransport.summary(state: "running", printing: false).printing)
+    }
+
+    @Test func thePrintingSwitchIsSentWhenChanged() async {
+        let host = FakeTransport()
+        host.respond("host-info", with: FakeTransport.hostInfoFields)
+        let model = VMSettingsModel(vm: FakeTransport.summary(state: "running"), transport: host)
+        #expect(model.printing)
+        model.printing = false
+        #expect(model.changes().contains { $0.key == "printing" && $0.value == .bool(false) })
+        #expect(await model.apply())
+        #expect(host.arg("set", "printing") == .bool(false))
+    }
+}

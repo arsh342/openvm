@@ -81,12 +81,15 @@ struct VMSettingsView: View {
     }
 
     private var clipboardSection: some View {
-        Section("Clipboard and files") {
+        Section(model.vm.bootMode.hasAgent ? "Clipboard, files and printing" : "Clipboard") {
             Toggle("Share the clipboard with this VM", isOn: $model.clipboardSync)
             Text(clipboardNote).font(.callout).foregroundStyle(.secondary)
             if model.vm.bootMode.hasAgent {
                 Toggle("Accept files this VM sends to the Mac", isOn: $model.outbox)
                 Text("Files arrive in Downloads/openVM/\(model.vm.name), marked as downloaded from the internet.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Toggle("Print to the Mac's printers", isOn: $model.printing)
+                Text("Off removes the Mac's printers from this VM and stops taking its print jobs.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }

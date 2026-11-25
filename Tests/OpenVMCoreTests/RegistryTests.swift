@@ -449,3 +449,35 @@ extension RegistryTests {
         #expect(try reg.resolve("iso").syncsClipboard)
     }
 }
+
+extension RegistryTests {
+    /// Printing worked before it had a switch, so a record without the field prints, and the switch can change
+    /// while the VM runs: the printer bridge reads it on every pass.
+    @Test func printingSwitchChangesWhileRunningAndMissingMeansOn() throws {
+        let (reg, home) = try makeRegistry()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fresh = try reg.create(name: "live", bootMode: .windows)
+        #expect(fresh.printing == nil)
+        #expect(fresh.printsJobs)
+        _ = try reg.start("live")
+        let off = try reg.set("live", printing: false)
+        #expect(off.printing == false)
+        #expect(!off.printsJobs)
+        #expect(try reg.resolve("live").state == .running)
+    }
+
+    /// A record written before the field existed keeps every other field, and prints.
+    @Test func recordsWithoutPrintingDecodeAsOn() throws {
+        let (reg, home) = try makeRegistry()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let json = """
+            {"vms":[{"uuid":"U","name":"old","state":"stopped","cpus":2,"memoryMB":1024,"bootMode":"windows",\
+            "clipboardSync":false,"outbox":false,"createdAt":"2026-01-01T00:00:00Z"}]}
+            """
+        try json.write(to: home.appendingPathComponent("vms.json"), atomically: true, encoding: .utf8)
+        let record = try reg.resolve("old")
+        #expect(record.printsJobs)
+        #expect(record.clipboardSync == false)
+        #expect(record.outbox == false)
+    }
+}

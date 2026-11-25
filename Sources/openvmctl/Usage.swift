@@ -24,7 +24,7 @@ let usage = """
       openvmctl delete <name|uuid>
       openvmctl suspend <name|uuid>
       openvmctl resume <name|uuid>
-      openvmctl set <name|uuid> [--cpus N] [--memoryMB N] [--tz Zone] [--boot-mode windows|linux-iso] [--variable-store-path PATH] [--clipboard-sync on|off]
+      openvmctl set <name|uuid> [--cpus N] [--memoryMB N] [--tz Zone] [--boot-mode windows|linux-iso] [--variable-store-path PATH] [--clipboard-sync on|off] [--printing on|off]
       openvmctl clipboard push|pull <name|uuid>
       openvmctl file push <name|uuid> <host-path> [guest-name]
       openvmctl file pull <name|uuid> <guest-name> <host-path>

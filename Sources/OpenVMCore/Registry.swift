@@ -44,6 +44,7 @@ public nonisolated struct VmRecord: Codable, Sendable, Equatable {
     public var machineIdentifier: String?  // Windows: base64 VZGenericMachineIdentifier, stable across boots
     public var clipboardSync: Bool? = nil  // share the clipboard when the VM's window is active; nil = on
     public var outbox: Bool? = nil  // take files the guest sends to the Mac; nil = on
+    public var printing: Bool? = nil  // collect the guest's print jobs and publish the Mac's printers to it; nil = on
     public var lastStartedAt: String? = nil  // ISO8601; when the VM was last started; nil = never, or before this field
     public var systemName: String? = nil  // what it runs, for the library ("Ubuntu 26.04"); nil = say it from bootMode
     public var createdAt: String  // ISO8601; the registry stays human-readable
@@ -68,6 +69,9 @@ public nonisolated struct VmRecord: Codable, Sendable, Equatable {
 
     /// Whether files the guest sends are taken to the Mac. Missing means on.
     public var acceptsOutbox: Bool { outbox ?? true }
+
+    /// Whether the guest prints to the Mac's printers. Missing means on: printing worked before the switch existed.
+    public var printsJobs: Bool { printing ?? true }
 }
 
 /// A host directory shared into the guest over virtio-fs.
@@ -203,7 +207,8 @@ public nonisolated struct VmRegistry: Sendable {
     public func set(
         _ id: String, cpus: Int? = nil, memoryMB: Int? = nil,
         timezone: String? = nil, bootMode: BootMode? = nil,
-        variableStorePath: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil
+        variableStorePath: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil,
+        printing: Bool? = nil
     ) throws -> VmRecord {
         try mutate { vms in
             guard let idx = Self.index(of: id, in: vms) else { throw VmRegistryError.notFound }
@@ -218,6 +223,7 @@ public nonisolated struct VmRegistry: Sendable {
             if let variableStorePath { vms[idx].variableStorePath = variableStorePath }
             if let clipboardSync { vms[idx].clipboardSync = clipboardSync }
             if let outbox { vms[idx].outbox = outbox }
+            if let printing { vms[idx].printing = printing }
             return vms[idx]
         }
     }

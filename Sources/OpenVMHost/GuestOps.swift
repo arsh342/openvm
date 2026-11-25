@@ -9,8 +9,15 @@ nonisolated func pingGuest(_ r: VmRequest) throws -> Envelope {
     return r.ok([("message", .text("pong \(record.name)"))])
 }
 
+/// Why a client may not read or write this guest's clipboard, or nil if it may. The host checks the VM's
+/// setting itself, so every client is held to it, not only the app's window.
+nonisolated func clipboardRefusal(_ record: VmRecord) -> String? {
+    record.syncsClipboard ? nil : "clipboard sharing is off for \(record.name); turn it on in the VM's settings"
+}
+
 nonisolated func clipboardOp(_ r: VmRequest) throws -> Envelope {
     let record = try r.record()
+    if let refusal = clipboardRefusal(record) { return r.fail(refusal) }
     let g = try r.liveGuest(record)
     let value: String
     if r.op == "clipboard-write" {
@@ -87,8 +94,14 @@ private nonisolated func dragOpUnchecked(_ r: VmRequest) throws -> Envelope {
     return r.ok(result)
 }
 
+/// Why a client may not drive this guest's printing, or nil if it may.
+nonisolated func printerRefusal(_ record: VmRecord) -> String? {
+    record.printsJobs ? nil : "printing is off for \(record.name); turn it on in the VM's settings"
+}
+
 nonisolated func printerOp(_ r: VmRequest) throws -> Envelope {
     let record = try r.record()
+    if let refusal = printerRefusal(record) { return r.fail(refusal) }
     let g = try r.liveGuest(record)
     let body = r.bodyForGuest
     let reply = try GuestChannel.printer(g, body: body)

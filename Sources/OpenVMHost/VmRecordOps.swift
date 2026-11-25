@@ -30,6 +30,7 @@ nonisolated func vmRow(_ rec: VmRecord) -> [(key: String, value: CBOR)] {
     }
     row.append(("clipboardSync", .bool(rec.syncsClipboard)))
     row.append(("outbox", .bool(rec.acceptsOutbox)))
+    row.append(("printing", .bool(rec.printsJobs)))
     if rec.bootMode == .linuxISO, rec.installMediaPath != nil { row.append(("installerAttached", .bool(true))) }
     if let started = rec.lastStartedAt { row.append(("lastStartedAt", .text(started))) }
     if let system = rec.systemName { row.append(("systemName", .text(system))) }
@@ -220,11 +221,13 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     if case .bool(let on)? = r.arg("clipboard-sync") { clipboardSync = on }
     var outbox: Bool?
     if case .bool(let on)? = r.arg("outbox") { outbox = on }
+    var printing: Bool?
+    if case .bool(let on)? = r.arg("printing") { printing = on }
     guard cpus != nil || memoryMB != nil || timezone != nil || bootMode != nil || variableStorePath != nil
-        || clipboardSync != nil || outbox != nil
+        || clipboardSync != nil || outbox != nil || printing != nil
     else {
         return r.fail(
-            "set requires at least one of cpus, memoryMB, tz, boot-mode, variable-store-path, clipboard-sync, outbox")
+            "set requires at least one of cpus, memoryMB, tz, boot-mode, variable-store-path, clipboard-sync, outbox, printing")
     }
     if let problem = validateResources(cpus: cpus, memoryMB: memoryMB, limits: .current) { return r.fail(problem) }
     let record = try registry.resolve(id)
@@ -243,7 +246,8 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     }
     _ = try registry.set(
         record.uuid, cpus: cpus, memoryMB: memoryMB, timezone: timezone, bootMode: bootMode,
-        variableStorePath: variableStorePath, clipboardSync: clipboardSync, outbox: outbox)
+        variableStorePath: variableStorePath, clipboardSync: clipboardSync, outbox: outbox,
+        printing: printing)
     var applied: [String] = []
     if let cpus { applied.append("cpus=\(cpus)") }
     if let memoryMB { applied.append("memoryMB=\(memoryMB)") }
@@ -251,6 +255,7 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     if let bootMode { applied.append("boot-mode=\(bootMode.rawValue)") }
     if let variableStorePath { applied.append("variable-store-path=\(variableStorePath)") }
     if let clipboardSync { applied.append("clipboard-sync=\(clipboardSync)") }
+    if let printing { applied.append("printing=\(printing)") }  // the printer bridge reads it on its next pass
     if let outbox {
         applied.append("outbox=\(outbox)")
         // A running guest's watcher follows the switch at once.
