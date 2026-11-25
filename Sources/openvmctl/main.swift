@@ -150,6 +150,10 @@ case "linux-iso" where argv.count == 3 && argv[1] == "check":
     // Can this ISO start on this Mac?
     requestOp = "linux-iso-check"
     args.append(("iso", .text(URL(fileURLWithPath: argv[2]).standardizedFileURL.path)))
+case "activity" where argv.count == 2 || (argv.count == 3 && argv[2] == "--clear"):
+    // What has moved between this VM and the Mac (the flow log), or clear it.
+    requestOp = argv.count == 3 ? "flow-log-clear" : "flow-log"
+    args.append(("id", .text(argv[1])))
 case "eject" where argv.count == 2:
     // Take the installer ISO out of a stopped VM, so it starts from its disk.
     requestOp = "eject-installer"
@@ -370,6 +374,15 @@ do {
             let v = (res.first { $0.key == "shares" }?.value), case .array(let rows) = v
         {
             for row in rows { printRow(row) }
+        }
+        if requestOp == "flow-log", case .map(let res)? = (entries.first { $0.key == "result" }?.value),
+            case .array(let rows)? = (res.first { $0.key == "entries" }?.value)
+        {
+            let time = ISO8601DateFormatter()
+            for line in rows.compactMap(FlowLogLine.init(row:)) {
+                print("\(line.time.map(time.string(from:)) ?? "-")  \(line.sentence)")
+            }
+            if rows.isEmpty { print("nothing has moved between this VM and the Mac yet") }
         }
         if requestOp == "installers-list", case .map(let res)? = (entries.first { $0.key == "result" }?.value)
         {

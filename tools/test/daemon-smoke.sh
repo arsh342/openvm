@@ -93,6 +93,13 @@ echo "$out" | grep -q "no longer makes Alpine guests" || fail "create did not sa
 
 "$CTL" create win1 --boot-mode windows >/dev/null || fail "create windows"
 "$CTL" info win1 | grep -q "bootMode=windows" || fail "win1 has the wrong mode"
+# The printing switch, and the flow log read and cleared through the socket.
+"$CTL" info win1 | grep -q "printing=true" || fail "a new VM does not print"
+"$CTL" set win1 --printing off >/dev/null || fail "set --printing off"
+"$CTL" info win1 | grep -q "printing=false" || fail "set --printing off did not apply"
+"$CTL" set win1 --printing maybe >/dev/null 2>&1 && fail "set --printing maybe was accepted"
+"$CTL" activity win1 | grep -q "nothing has moved" || fail "a new VM's activity is not empty"
+"$CTL" activity win1 --clear | grep -q "cleared" || fail "activity --clear"
 "$CTL" delete win1 >/dev/null || fail "delete win1"
 
 echo "smoke: PASS"

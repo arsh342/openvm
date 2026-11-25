@@ -20,6 +20,7 @@ let usage = """
       openvmctl installer remove <entry>
       openvmctl installer identify <file.iso> (is it Windows or Linux, and can it be used)
       openvmctl eject <name|uuid>
+      openvmctl activity <name|uuid> [--clear] (what has moved between the VM and the Mac)
       openvmctl task status|cancel <task-id>
       openvmctl delete <name|uuid>
       openvmctl suspend <name|uuid>

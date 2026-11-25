@@ -115,3 +115,18 @@ private nonisolated final class FakeClock: @unchecked Sendable {
     var value: Date { lock.withLock { now } }
     func advance(_ seconds: TimeInterval) { lock.withLock { now += seconds } }
 }
+
+extension FlowLogTests {
+    /// What the `flow-log` op sends: every field the entry has, and nothing it lacks.
+    @Test func anEntryBecomesARowTheClientsRead() {
+        let entry = FlowLog.Entry(
+            time: "2026-11-25T12:00:00Z", kind: .fileFromGuest, name: "report.pdf", bytes: 7, reason: nil, count: 1)
+        let row = flowLogRow(entry)
+        guard case .map(let fields) = row else {
+            Issue.record("not a map")
+            return
+        }
+        #expect(fields.map(\.key) == ["time", "kind", "count", "name", "bytes"])
+        #expect(fields.first { $0.key == "kind" }?.value == .text("file-from-guest"))
+    }
+}
