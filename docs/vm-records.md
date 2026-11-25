@@ -119,13 +119,28 @@ below build against the Xcode Swift 6 SDK in use and the package declares
 | `VZGenericMachineIdentifier` | Windows machine identity | stored in the record, because Windows ties activation to it |
 | `VZVirtioGraphicsDeviceConfiguration` + `VZVirtioGraphicsScanoutConfiguration` | guest display | both guests; `VZGraphicsDisplay.reconfigure(sizeInPixels:)` resizes it (macOS 14) |
 | `VZVirtioFileSystemDeviceConfiguration` + `VZMultipleDirectoryShare` + `VZSharedDirectory` | shared folders and drops | tag `openvm`, set replaced live (`SharedFolders`) |
-| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out | `HostAudio.device()` |
+| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out | built inline in `GuestLinuxISO.configuration` and `GuestWindows.configuration`; `HostAudio.device()` builds the same device but nothing calls it |
 | `VZUSBKeyboardConfiguration` + `VZUSBScreenCoordinatePointingDeviceConfiguration` | input for the VM window | both guests; not proved until a window exists |
+| `VZUSBMassStorageDeviceConfiguration` | a Linux guest's installer ISO | `GuestLinuxISO.configuration`, read-only, until the ISO is ejected |
+| `VZVirtioConsoleDeviceConfiguration` + `VZVirtioConsolePortConfiguration` + `VZSpiceAgentPortAttachment` | a Linux guest's clipboard | `GuestLinuxISO.clipboardConsoles`, only when the VM's clipboard is on; set when the VM starts, with no filter (passwords are shared too) |
+| `VZVirtioEntropyDeviceConfiguration`, `VZVirtioTraditionalMemoryBalloonDeviceConfiguration` | entropy, memory balloon | `GuestLinuxISO.configuration` |
 | `VZVirtualMachineState` | lifecycle truth | values used: `running`, `paused`, `stopped` |
 
 Not configured: 3D acceleration, snapshots (`VZSnapshot`-family APIs) and audio input.
 
 Windows guests also set one private switch, `_setPerformanceMonitoringUnitEmulationEnabled:`, and the fine-grained traps switch (`GuestWindows`). Both are checked for at runtime.
+
+### Audited, not used (macOS 27 SDK, 2026-11-25)
+
+Device APIs that are new in the macOS 27 SDK, read from its headers. openVM configures none of them; they are listed so the
+next audit starts from here.
+
+| API | What it gives | Limit found in the headers or reported |
+|---|---|---|
+| `VZUSBPassthroughDeviceConfiguration`, `VZUSBPassthroughDevice`, `VZUSBController.attach(device:)` / `detach(device:)`, `VZUSBControllerDelegate.usbController(_:usbPassthroughDeviceDidDisconnect:)` | a physical USB device passed to a VM, attached and detached while it runs | needs an `AAUSBAccessory` from AccessoryAccess, whose manager needs the `com.apple.developer.accessory-access.usb` entitlement (reported as restricted: a paid Apple Developer membership and a provisioning profile) and must be used from an app that appears in the Dock; the VM also needs a USB controller (`VZXHCIControllerConfiguration`, macOS 15), which openVM does not configure |
+| `VZCustomVirtioDeviceConfiguration`, `VZCustomVirtioDevice`, `VZCustomVirtioDeviceDelegateProvider`, `VZVirtioQueue`, `VZVirtioQueueElement`, `VZVirtioSharedMemoryRegionConfiguration` | a virtio device the app implements itself, which a stock guest driver can bind to | the delegate has no callback for the guest writing the device's config space (`VZCustomVirtioDeviceDelegate.h`), so a device that answers selector writes, such as virtio-input, cannot follow the virtio spec |
+| `VZEFIVariableStore` Secure Boot methods (`enableSecureBootUsingDefaultPlatformKey`, `enrollDefaultSecureBootSignatures`, …) | UEFI Secure Boot for a generic guest | not evaluated |
+| `VZMacGuestProvisioningOptions` | automated setup of a macOS guest | macOS guests are not supported |
 
 ## `openvmctl config schema`
 
