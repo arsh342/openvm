@@ -142,3 +142,41 @@ struct OutboxWatcherTests {
         #expect(box.all.isEmpty)
     }
 }
+
+extension OutboxIntakeTests {
+    /// The set sits in the guest's shared folder between being vetted and being moved, so the guest can change it
+    /// in between. `place` is the step after vetting; it checks what it placed again, in the Mac's folder, where the
+    /// guest cannot reach. Here it is handed what such a race would leave.
+    @Test func anItemThatBecameALinkAfterVettingIsRemovedAgain() throws {
+        let staged = try temp(), dest = try temp()
+        defer { try? FileManager.default.removeItem(at: staged); try? FileManager.default.removeItem(at: dest) }
+        try Data("fine".utf8).write(to: staged.appendingPathComponent("ok.txt"))
+        try FileManager.default.createSymbolicLink(
+            atPath: staged.appendingPathComponent("swapped.txt").path, withDestinationPath: NSHomeDirectory())
+        let items = ["ok.txt", "swapped.txt"].map { staged.appendingPathComponent($0) }
+        let result = OutboxIntake.place(items, into: dest, maxBytes: 1 << 20)
+        guard case .rejected = result else { Issue.record("expected a rejection: \(result)"); return }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path).isEmpty)
+    }
+
+    @Test func anItemThatGrewPastTheCapAfterVettingIsRemovedAgain() throws {
+        let staged = try temp(), dest = try temp()
+        defer { try? FileManager.default.removeItem(at: staged); try? FileManager.default.removeItem(at: dest) }
+        try Data(repeating: 0x41, count: 4096).write(to: staged.appendingPathComponent("big.bin"))
+        let result = OutboxIntake.place([staged.appendingPathComponent("big.bin")], into: dest, maxBytes: 1024)
+        guard case .rejected = result else { Issue.record("expected a rejection: \(result)"); return }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path).isEmpty)
+    }
+
+    /// A file already in Downloads with the same name is not touched when a set is refused.
+    @Test func refusingASetLeavesWhatWasThereBefore() throws {
+        let staged = try temp(), dest = try temp()
+        defer { try? FileManager.default.removeItem(at: staged); try? FileManager.default.removeItem(at: dest) }
+        try Data("mine".utf8).write(to: dest.appendingPathComponent("a.txt"))
+        try FileManager.default.createSymbolicLink(
+            atPath: staged.appendingPathComponent("a.txt").path, withDestinationPath: "/etc/hosts")
+        _ = OutboxIntake.place([staged.appendingPathComponent("a.txt")], into: dest, maxBytes: 1 << 20)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dest.path) == ["a.txt"])
+        #expect(try String(contentsOf: dest.appendingPathComponent("a.txt"), encoding: .utf8) == "mine")
+    }
+}
