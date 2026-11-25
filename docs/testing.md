@@ -13,8 +13,8 @@ Run `make check` before every commit. Run the Windows smoke when a change touche
 
 | Suite | Proves |
 | --- | --- |
-| `Tests/OpenVMCoreTests` | The codec, registry and feature rules, including old Alpine records, and the helper VM's job script run against fake commands |
-| `Tests/OpenVMDaemonTests` | Host policy: readiness, shutdown, the clock push, host sleep, host tasks, the host lock, the helper VM's endpoint and command line, outbox intake, and what `create` refuses |
+| `Tests/OpenVMCoreTests` | The codec, registry and feature rules, including old Alpine records, and the helper VM's job script run against fake commands, and 10,000 random and mutated inputs each to the CBOR and frame decoders (`DecoderFuzzTests`; set `OPENVM_FUZZ_CASES=1000000` for a longer run before a release) |
+| `Tests/OpenVMDaemonTests` | Host policy: readiness, shutdown, the clock push, host sleep, host tasks, the host lock, the helper VM's endpoint and command line, outbox intake, what `create` refuses, and that a VM's clipboard and printing switches stop those flows in the host |
 | `Tests/OpenVMAppTests` | The app's models and menus without a window: the one list of VM commands, the menu bar and which keys the Mac keeps, the library, the gallery and the wizard, failure messages, downloads, settings, the clipboard rules, drops |
 | `tools/test/test-*-agent` | Each Linux agent feature (kept for a later Linux guest; no guest installs it now), including hostile input, the Windows agent's build, codec, and hostile input to its drop parser, and `test-send-agent` for the guest send tool |
 | `tools/test/conformance.sh` | Golden bytes through the mock guest |
