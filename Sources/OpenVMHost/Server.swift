@@ -20,12 +20,28 @@ nonisolated func send(_ fd: Int32, _ env: Envelope) {
     try? UnixSocket.writeAll(fd: fd, EnvelopeCodec.encode(env))
 }
 
-typealias VmDispatch = @Sendable (String, [(key: String, value: CBOR)], Envelope) -> Envelope
+/// Who is on the other end of a connection, as the kernel reports it (`LOCAL_PEERPID`), never as a client says.
+/// The app talks to its own socket from inside the process that hosts the VMs; openvmctl and any other program
+/// are other processes. Devices such as the microphone are attached only for the host's own process
+/// (docs/threat-model.md).
+nonisolated enum Caller: Sendable, Equatable {
+    case hostProcess, otherProcess
+
+    static func of(_ fd: Int32) -> Caller {
+        var pid: pid_t = 0
+        var size = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 else { return .otherProcess }
+        return pid == getpid() ? .hostProcess : .otherProcess
+    }
+}
+
+typealias VmDispatch = @Sendable (String, [(key: String, value: CBOR)], Envelope, Caller) -> Envelope
 
 /// Serves one connection until it closes. `dispatch` is a parameter so a test can
 /// stand in a slow handler.
 nonisolated func serve(_ fd: Int32, dispatch: VmDispatch = vmOp) {
     UnixSocket.suppressSigpipe(fd: fd)
+    let caller = Caller.of(fd)
     var decoder = FrameDecoder()
     var buffer = Data()
     while true {
@@ -79,7 +95,7 @@ nonisolated func serve(_ fd: Int32, dispatch: VmDispatch = vmOp) {
                     }
                     op = o
                     args = a
-                    send(fd, dispatch(op, args, env))
+                    send(fd, dispatch(op, args, env, caller))
                 case .helloReply, .echoReply, .vmReply, .clipboardRequest, .clipboardReply,
                     .fileRequest, .fileReply, .timesyncRequest, .timesyncReply,
                     .sharedRequest, .sharedReply, .suspendRequest, .suspendReply,
