@@ -29,6 +29,13 @@ nonisolated final class HostLock: @unchecked Sendable {
     /// Takes the lock for a home directory, or throws `.held` naming the holder.
     static func acquire(home: URL) throws -> HostLock {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        // Every standard account on a Mac is in the staff group, which can enter a home folder. This one holds
+        // guest screenshots, the VM list, and each guest's outbox, which is 0777 so any guest user can write
+        // to it; another account must not reach any of them. The guest is not affected: the framework opens
+        // each shared folder itself, as this user.
+        guard chmod(home.path, 0o700) == 0 else {
+            throw HostLockError.io("cannot make \(home.path) private: \(String(cString: strerror(errno)))")
+        }
         let path = home.appendingPathComponent("host.lock").path
         let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw HostLockError.io("cannot open \(path): \(String(cString: strerror(errno)))") }

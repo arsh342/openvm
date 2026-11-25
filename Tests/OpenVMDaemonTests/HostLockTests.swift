@@ -42,3 +42,18 @@ struct HostLockTests {
         two.release()
     }
 }
+
+extension HostLockTests {
+    /// Every standard account on a Mac is in the staff group, which can enter a home folder. The host's folder
+    /// holds guest screenshots, the VM list and each guest's outbox (which must be writable by any guest user, so
+    /// it is 0777), so the host makes the folder itself private before it does anything else with it.
+    @Test func theHostsFolderIsMadePrivate() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        #expect(chmod(home.path, 0o755) == 0)
+        let lock = try HostLock.acquire(home: home)
+        defer { lock.release() }
+        let mode = try FileManager.default.attributesOfItem(atPath: home.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+}
