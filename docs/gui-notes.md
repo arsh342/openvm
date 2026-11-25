@@ -330,9 +330,9 @@ show was checked by hand). Known limits:
 1. Scrolling in a guest follows the fingers, not the Mac's setting, and only the guest can reverse it: the
    Windows tools set natural scrolling, and a Linux guest needs the README's setting (below).
 2. A Windows guest gets the window's full size, which scrambles with the released `viogpudo` (0.1.302). The cause
-   is measured and fixed upstream in two pull requests (virtio-win 1687 and 1717, issue 1720); until a signed
-   release carries the fix, a guest needs a driver built with it. Until 2026-11-12 the app held Windows guests at
-   1024 pixels wide instead, with View ▸ Full Size Display to lift the hold; the owner chose the full size always.
+   is measured and fixed upstream in two pull requests (virtio-win 1687 and 1717, issue 1720), and planned in
+   1735's part 5; until a signed release carries the fix, a guest needs a driver built with it. Until 2026-11-12
+   the app held Windows guests at 1024 pixels wide instead, with View ▸ Full Size Display to lift the hold; the owner chose the full size always.
 3. Windows guests installed before the agent fix have an invisible second display (below). The agent now
    switches it off.
 4. A Linux guest installed from its ISO has no openVM tools, so the clipboard, files, printing and clock are not
@@ -395,14 +395,33 @@ the window. Two upstream pull requests, 1687 and 1717, already make this kind of
 test here. Guests still get the scramble until a signed virtio-win release carries the change, so the
 1024-wide hold stays.
 
-**Upstream status, 2026-11-14.** Both pull requests are open and wait for a code owner's review; neither is merged,
-so no signed virtio-win release has the fix yet. On 1717 a maintainer wrote "ok to test" (2026-11-12), which ran
-Red Hat's HCK tests under QEMU: the build passed, and 1 to 3 tests failed per configuration (WDDM RotateBlt Window
-GDI, its WoW64 variant, WHQL FPO optimization check 1.1 and 1.2, and GRFX Adapter - Unreleased Features Block). The
-FPO checks also failed on 1474, a display-driver change that was merged, so at least those are not caused by 1717;
-whether the others fail without it was not checked. 1687's HCK run had 15 to 18 failures per configuration. Our
-test of 1717 (0 refused commands, every size right) is a comment on that pull request, and issue 1720 has a second,
-independent report from another Virtualization-framework host.
+**Upstream status, 2026-11-25.** Both pull requests are still open and wait for a code owner's review; neither is
+merged, so no signed virtio-win release has the fix yet (the latest build, mm326 of 2026-11-13, doesn't carry it).
+On 1717 a maintainer wrote "ok to test" (2026-11-12), which ran Red Hat's HCK tests under QEMU: the build passed,
+and 1 to 3 tests failed per configuration (WDDM RotateBlt Window GDI, its WoW64 variant, WHQL FPO optimization
+check 1.1 and 1.2, and GRFX Adapter - Unreleased Features Block). We compared them with earlier runs in two
+comments on 1717 (2026-11-14): the FPO checks also failed on 1474, a merged display-driver change, and the Win10
+RotateBlt on 1536, an unrelated one; the other two were not seen on those older configurations. A maintainer
+answered on 2026-11-17 that the failures look unrelated to the pull request and come from Microsoft's HLK update,
+and that he would review them in a few days. 1687's HCK run had 15 to 18 failures per configuration, and it has had
+no review since 2026-10-27. On 2026-11-23 Red Hat's new Jenkins CI asked on both, as on other open pull requests,
+for an admin to approve its run; that is not a review. Our test of 1717 (0 refused commands, every size right) is a
+comment on that pull request, and issue 1720 has a second, independent report from another Virtualization-framework
+host.
+
+A third route opened on 2026-11-19: 1735, a ten-part rework of viogpudo (multiple displays, hot-plug, EDID, cursor,
+VSync) from LF Edge EVE, reviewed in smaller pull requests (1738, 1739 and 1740 so far). Its part 5, not yet
+posted, lists "resource IDs never reused and resources released in order" (Red Hat's RHEL-185285), the same bug.
+It was tested only under QEMU, so on 2026-11-25 we commented there with issue 1720, the order Apple's device needs
+(the scanout moved off the old resource before it is freed), and an offer to run our traced mode-change test on
+part 5 once it is posted. The fix can now reach a signed release through 1717, 1687 or 1735's part 5.
+
+**Others on the same device.** paddock (an open-source sandbox fleet for agents on Apple silicon) added Windows 11
+ARM guests on 2026-11-22 and hit the same bug: its `docs/limits.md` holds Windows at a fixed 1024x768, since the
+signed viogpudo "garbles the screen on Virtualization.framework at any mode change", points to 1687 and 1717, and
+scales the screen instead of resizing it. It turns on the same two private settings openVM uses (PMU emulation and
+fine-grained traps) and refuses to start Windows without them. It doesn't make Windows images yet; that is its next
+pull request.
 
 **Tried, and did not help:**
 
