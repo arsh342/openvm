@@ -114,7 +114,7 @@ struct OutboxWatcherTests {
         let outbox = try temp(), dest = try temp()
         defer { try? FileManager.default.removeItem(at: outbox); try? FileManager.default.removeItem(at: dest) }
         let box = Box()
-        let watcher = OutboxWatcher(uuid: "u", name: "vm", outbox: outbox, destination: dest) { box.add($0) }
+        let watcher = OutboxWatcher(uuid: "u", name: "vm", outbox: outbox, destination: dest, log: FlowLog(root: FileManager.default.temporaryDirectory.appendingPathComponent("flow-\(UUID().uuidString)"))) { box.add($0) }
         #expect(watcher != nil)
         let hidden = outbox.appendingPathComponent(".incoming-1")
         try FileManager.default.createDirectory(at: hidden, withIntermediateDirectories: true)
@@ -131,7 +131,7 @@ struct OutboxWatcherTests {
         let outbox = try temp(), dest = try temp()
         defer { try? FileManager.default.removeItem(at: outbox); try? FileManager.default.removeItem(at: dest) }
         let box = Box()
-        let watcher = OutboxWatcher(uuid: "u", name: "vm", outbox: outbox, destination: dest) { box.add($0) }
+        let watcher = OutboxWatcher(uuid: "u", name: "vm", outbox: outbox, destination: dest, log: FlowLog(root: FileManager.default.temporaryDirectory.appendingPathComponent("flow-\(UUID().uuidString)"))) { box.add($0) }
         watcher?.stop()
         try await Task.sleep(for: .milliseconds(50))
         let set = outbox.appendingPathComponent("1")

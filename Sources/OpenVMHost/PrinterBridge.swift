@@ -120,6 +120,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         for job in Printing.parseJobs(reply).prefix(jobsPerTick) {
             if let why = Printing.refusal(job, allowed: host.printers) {
                 note("openvmd: \(record.name): dropped job \(job.job): it \(why)")
+                FlowLog.shared.record(record.uuid, .refused, name: job.job, reason: "print: it \(why)")
                 try release(job, guest)
             } else {
                 try take(job, record, guest)
@@ -171,6 +172,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         guard Printing.isPDF(head) else {
             try? FileManager.default.removeItem(at: file)
             note("openvmd: \(record.name): dropped job \(job.job): not a PDF")
+            FlowLog.shared.record(record.uuid, .refused, name: job.job, reason: "print: not a PDF")
             try release(job, guest)
             return
         }
@@ -182,6 +184,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         }
         do {
             _ = try run(lp, ["-d", job.printer, "-t", "\(record.name): \(job.job)", file.path])
+            FlowLog.shared.record(record.uuid, .print, name: "\(job.job) to \(job.printer)", bytes: job.size)
             try? FileManager.default.removeItem(at: file)
             note("openvmd: \(record.name): spooled \(job.job) (\(job.size) bytes) to \(job.printer)")
         } catch {

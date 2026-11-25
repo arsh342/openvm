@@ -17,14 +17,19 @@ nonisolated func clipboardRefusal(_ record: VmRecord) -> String? {
 
 nonisolated func clipboardOp(_ r: VmRequest) throws -> Envelope {
     let record = try r.record()
-    if let refusal = clipboardRefusal(record) { return r.fail(refusal) }
+    if let refusal = clipboardRefusal(record) {
+        FlowLog.shared.record(record.uuid, .refused, reason: "clipboard: sharing is off")
+        return r.fail(refusal)
+    }
     let g = try r.liveGuest(record)
     let value: String
     if r.op == "clipboard-write" {
         guard case .text(let text)? = r.arg("text") else { return r.fail("missing clipboard text") }
         value = try GuestChannel.clipboard(g, text: text)
+        FlowLog.shared.record(record.uuid, .clipboardToGuest, bytes: UInt64(text.utf8.count))
     } else {
         value = try GuestChannel.clipboard(g, text: nil)
+        FlowLog.shared.record(record.uuid, .clipboardFromGuest, bytes: UInt64(value.utf8.count))
     }
     return r.ok([("text", .text(value)), ("message", .text("clipboard operation complete"))])
 }
@@ -41,7 +46,27 @@ nonisolated func fileOp(_ r: VmRequest) throws -> Envelope {
     let body = r.bodyForGuest
     let reply = try GuestChannel.fileChunk(g, body: body)
     guard case .map(let result) = reply else { return r.fail("guest file reply was not a map") }
+    logFileTransfer(record, request: r, reply: result)
     return r.ok(result)
+}
+
+/// One flow-log line per file, on the chunk that finishes it, not one per 64 KB chunk.
+private nonisolated func logFileTransfer(_ record: VmRecord, request r: VmRequest, reply: [(key: String, value: CBOR)]) {
+    guard case .text(let name)? = r.arg("name") else { return }
+    func uint(_ fields: [(key: String, value: CBOR)], _ key: String) -> UInt64? {
+        if case .uint(let n)? = fields.first(where: { $0.key == key })?.value { return n }
+        return nil
+    }
+    switch r.op {
+    case "file-write" where r.arg("eof") == .bool(true):
+        var size = uint(r.args, "offset") ?? 0
+        if case .bytes(let data)? = r.arg("data") { size += UInt64(data.count) }
+        FlowLog.shared.record(record.uuid, .fileToGuest, name: name, bytes: size)
+    case "file-read" where reply.first(where: { $0.key == "eof" })?.value == .bool(true):
+        FlowLog.shared.record(record.uuid, .fileFromGuest, name: name, bytes: uint(reply, "offset"))
+    default:
+        break
+    }
 }
 
 /// A guest installed before an op existed answers it with its "must be" list of known ops. Say what that
@@ -101,7 +126,10 @@ nonisolated func printerRefusal(_ record: VmRecord) -> String? {
 
 nonisolated func printerOp(_ r: VmRequest) throws -> Envelope {
     let record = try r.record()
-    if let refusal = printerRefusal(record) { return r.fail(refusal) }
+    if let refusal = printerRefusal(record) {
+        FlowLog.shared.record(record.uuid, .refused, reason: "printer: printing is off")
+        return r.fail(refusal)
+    }
     let g = try r.liveGuest(record)
     let body = r.bodyForGuest
     let reply = try GuestChannel.printer(g, body: body)
