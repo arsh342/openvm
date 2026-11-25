@@ -34,6 +34,7 @@ struct VMSettingsView: View {
                     clipboardSection
                 }
                 if model.vm.bootMode == .windows { sound }
+                activitySection
             }
             .formStyle(.grouped)
             Divider()
@@ -102,6 +103,33 @@ struct VMSettingsView: View {
         return "This VM has no openVM tools, so it uses macOS's own clipboard sharing. It needs spice-vdagent "
             + "installed in the guest, which works on X11 desktops but not on most Wayland ones. Everything you "
             + "copy is shared, passwords too. Applied the next time the VM starts."
+    }
+
+    /// What has moved between this VM and the Mac: metadata only, kept on this Mac (docs/threat-model.md).
+    private var activitySection: some View {
+        Section("Activity") {
+            if model.activity.isEmpty {
+                Text("Nothing has moved between this VM and the Mac yet.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(model.activity.prefix(20).enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(line.sentence).lineLimit(2).truncationMode(.middle)
+                        Spacer()
+                        if let time = line.time {
+                            Text(time, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Text("Sizes and names only, kept on this Mac. Clipboard text is never recorded.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") { Task { await model.clearActivity() } }
+                    .disabled(model.activity.isEmpty)
+            }
+        }
     }
 
     private var sharedFolders: some View {

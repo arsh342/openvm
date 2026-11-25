@@ -28,6 +28,8 @@ final class VMSettingsModel: ObservableObject {
     @Published private(set) var vm: VmSummary
     @Published private(set) var host: HostInfo?
     @Published private(set) var shares: [Share] = []
+    /// What has moved between this VM and the Mac, newest first (the host's flow log).
+    @Published private(set) var activity: [FlowLogLine] = []
     /// The guest's sound switch: off, pending, on or failed. Nil when unknown.
     @Published private(set) var soundState: String?
     @Published var error: String?
@@ -61,6 +63,24 @@ final class VMSettingsModel: ObservableObject {
         do { host = try await transport.hostInfo() } catch { self.error = "\(error)" }
         await reloadShares()
         if soundAvailable { await reloadSound() }
+        await reloadActivity()
+    }
+
+    /// Clears this VM's flow log on the host.
+    func clearActivity() async {
+        await act { _ = try await self.transport.send("flow-log-clear", [("id", .text(self.vm.uuid))]) }
+        await reloadActivity()
+    }
+
+    /// A host from before the log has no such op: the list stays empty and nothing is reported.
+    private func reloadActivity() async {
+        guard let fields = try? await transport.send("flow-log", [("id", .text(vm.uuid))]),
+            case .array(let rows)? = DaemonClient.field(fields, "entries")
+        else {
+            activity = []
+            return
+        }
+        activity = rows.compactMap(FlowLogLine.init(row:)).reversed()
     }
 
     /// The host's list changed (the VM started, stopped, was paused).

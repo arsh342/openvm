@@ -161,3 +161,49 @@ struct VMSettingsPrintingTests {
         #expect(host.arg("set", "printing") == .bool(false))
     }
 }
+
+@MainActor
+struct VMSettingsActivityTests {
+    private func row(_ kind: String, name: String? = nil, time: String) -> CBOR {
+        var f: [(key: String, value: CBOR)] = [("time", .text(time)), ("kind", .text(kind)), ("count", .uint(1))]
+        if let name { f.append(("name", .text(name))) }
+        return .map(f)
+    }
+
+    /// Newest first: the settings show what happened last at the top.
+    @Test func theActivityIsLoadedNewestFirst() async {
+        let host = FakeTransport()
+        host.respond("host-info", with: FakeTransport.hostInfoFields)
+        host.respond("flow-log", with: [("entries", .array([
+            row("print", name: "first.pdf", time: "2026-11-25T10:00:00Z"),
+            row("file-from-guest", name: "second.txt", time: "2026-11-25T11:00:00Z"),
+        ]))])
+        let model = VMSettingsModel(vm: FakeTransport.summary(state: "running"), transport: host)
+        await model.load()
+        #expect(model.activity.map(\.name) == ["second.txt", "first.pdf"])
+    }
+
+    @Test func clearingAsksTheHostAndEmptiesTheList() async {
+        let host = FakeTransport()
+        host.respond("host-info", with: FakeTransport.hostInfoFields)
+        host.respond("flow-log", with: [("entries", .array([row("print", time: "2026-11-25T10:00:00Z")]))])
+        host.respond("flow-log-clear", with: [("message", .text("cleared"))])
+        let model = VMSettingsModel(vm: FakeTransport.summary(state: "running"), transport: host)
+        await model.load()
+        #expect(model.activity.count == 1)
+        host.respond("flow-log", with: [("entries", .array([]))])
+        await model.clearActivity()
+        #expect(host.values("flow-log-clear", "id") == [.text("uuid-w")])
+        #expect(model.activity.isEmpty)
+    }
+
+    /// A host from before the log answers with an error; the settings still open, with no warning.
+    @Test func aHostWithoutTheLogShowsNothingAndNoError() async {
+        let host = FakeTransport()
+        host.respond("host-info", with: FakeTransport.hostInfoFields)
+        let model = VMSettingsModel(vm: FakeTransport.summary(state: "running"), transport: host)
+        await model.load()
+        #expect(model.activity.isEmpty)
+        #expect(model.error == nil)
+    }
+}

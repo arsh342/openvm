@@ -236,9 +236,10 @@ struct SnapshotTests {
 }
 
 extension SnapshotTests {
-    private func settingsModel(_ vm: VmSummary, shares: Bool = false) async -> VMSettingsModel {
+    private func settingsModel(_ vm: VmSummary, shares: Bool = false, activity: [CBOR] = []) async -> VMSettingsModel {
         let host = FakeTransport()
         host.respond("host-info", with: FakeTransport.hostInfoFields)
+        if !activity.isEmpty { host.respond("flow-log", with: [("entries", .array(activity))]) }
         if shares {
             host.respond(
                 "share-list",
@@ -265,6 +266,29 @@ extension SnapshotTests {
             FakeTransport.summary("lab", state: "stopped", timezone: "Europe/Berlin"), shares: true)
         Snapshot.check(
             "settings-stopped-linux", VMSettingsView(model: model, close: {}), width: 520, height: 740)
+    }
+
+    /// A guest installed from its ISO has a short settings form, so its Activity section is in view.
+    @Test(.enabled(if: Snapshot.enabled))
+    func settingsWithActivity() async {
+        func row(_ kind: String, _ name: String?, bytes: UInt64? = nil, reason: String? = nil, count: UInt64 = 1) -> CBOR {
+            var f: [(key: String, value: CBOR)] = [
+                ("time", .text("2026-11-25T10:00:00Z")), ("kind", .text(kind)), ("count", .uint(count)),
+            ]
+            if let name { f.append(("name", .text(name))) }
+            if let bytes { f.append(("bytes", .uint(bytes))) }
+            if let reason { f.append(("reason", .text(reason))) }
+            return .map(f)
+        }
+        let model = await settingsModel(
+            FakeTransport.summary("lab", state: "stopped", bootMode: "linux-iso", clipboardSync: true),
+            activity: [
+                row("clipboard-to-guest", nil, bytes: 1204),
+                row("refused", nil, reason: "Send to Mac: \"a\" is not a plain file or folder", count: 4800),
+                row("file-from-guest", "report.pdf", bytes: 2_100_000),
+            ])
+        Snapshot.check(
+            "settings-activity", VMSettingsView(model: model, close: {}), width: 520, height: 740)
     }
 
     @Test(.enabled(if: Snapshot.enabled))
