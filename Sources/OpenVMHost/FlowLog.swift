@@ -18,6 +18,7 @@ nonisolated final class FlowLog: @unchecked Sendable {
         case fileToGuest = "file-to-guest"
         case fileFromGuest = "file-from-guest"
         case print
+        case microphone
         case refused
     }
 

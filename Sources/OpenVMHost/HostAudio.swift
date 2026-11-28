@@ -6,12 +6,19 @@ import Foundation
 import Virtualization
 
 nonisolated enum HostAudio {
-    /// A guest's sound card, playing to the Mac's default output.
-    static func device() -> VZVirtioSoundDeviceConfiguration {
-        let stream = VZVirtioSoundDeviceOutputStreamConfiguration()
-        stream.sink = VZHostAudioOutputStreamSink()
+    /// A guest's sound card, playing to the Mac's default output. With `input`, it also records from the Mac's
+    /// default input: the framework opens the microphone only while the guest records, and macOS shows its
+    /// indicator then (docs/evidence/microphone-linux-2026-11-25.md).
+    static func device(input: Bool) -> VZVirtioSoundDeviceConfiguration {
+        let output = VZVirtioSoundDeviceOutputStreamConfiguration()
+        output.sink = VZHostAudioOutputStreamSink()
         let device = VZVirtioSoundDeviceConfiguration()
-        device.streams = [stream]
+        device.streams = [output]
+        if input {
+            let stream = VZVirtioSoundDeviceInputStreamConfiguration()
+            stream.source = VZHostAudioInputStreamSource()
+            device.streams.append(stream)
+        }
         return device
     }
 

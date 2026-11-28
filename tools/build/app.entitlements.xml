@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- Required by Virtualization.framework for any process that boots a VM. -->
+    <key>com.apple.security.virtualization</key>
+    <true/>
+    <!-- Lets the hardened runtime open the microphone for a guest whose microphone the person turned on.
+         The app only: openvmd, signed with vm.entitlements.xml, never attaches a microphone. -->
+    <key>com.apple.security.device.audio-input</key>
+    <true/>
+  </dict>
+</plist>

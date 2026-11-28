@@ -38,6 +38,7 @@ public nonisolated struct FlowLogLine: Sendable, Equatable {
         case "file-to-guest": return "Sent to the guest: \(name ?? "a file")\(size)"
         case "file-from-guest": return "Received from the guest: \(name ?? "a file")\(size)"
         case "print": return "Printed \(name ?? "a job")\(size)"
+        case "microphone": return "Microphone given to the guest when it started"
         case "refused":
             let what = name.map { " \($0)" } ?? ""
             let times = count > 1 ? " (\(Self.grouped(count)) times)" : ""

@@ -120,14 +120,14 @@ below build against the Xcode Swift 6 SDK in use and the package declares
 | `VZGenericMachineIdentifier` | Windows machine identity | stored in the record, because Windows ties activation to it |
 | `VZVirtioGraphicsDeviceConfiguration` + `VZVirtioGraphicsScanoutConfiguration` | guest display | both guests; `VZGraphicsDisplay.reconfigure(sizeInPixels:)` resizes it (macOS 14) |
 | `VZVirtioFileSystemDeviceConfiguration` + `VZMultipleDirectoryShare` + `VZSharedDirectory` | shared folders and drops | tag `openvm`, set replaced live (`SharedFolders`) |
-| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out | built inline in `GuestLinuxISO.configuration` and `GuestWindows.configuration`; `HostAudio.device()` builds the same device but nothing calls it |
+| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out, and in | Linux: `HostAudio.device(input:)` from `GuestLinuxISO.configuration`, with `VZVirtioSoundDeviceInputStreamConfiguration` + `VZHostAudioInputStreamSource` when the app started the VM with its microphone (`DeviceGrant`); Windows: built inline in `GuestWindows.configuration`, output only |
 | `VZUSBKeyboardConfiguration` + `VZUSBScreenCoordinatePointingDeviceConfiguration` | input for the VM window | both guests; not proved until a window exists |
 | `VZUSBMassStorageDeviceConfiguration` | a Linux guest's installer ISO | `GuestLinuxISO.configuration`, read-only, until the ISO is ejected |
 | `VZVirtioConsoleDeviceConfiguration` + `VZVirtioConsolePortConfiguration` + `VZSpiceAgentPortAttachment` | a Linux guest's clipboard | `GuestLinuxISO.clipboardConsoles`, only when the VM's clipboard is on; set when the VM starts, with no filter (passwords are shared too) |
 | `VZVirtioEntropyDeviceConfiguration`, `VZVirtioTraditionalMemoryBalloonDeviceConfiguration` | entropy, memory balloon | `GuestLinuxISO.configuration` |
 | `VZVirtualMachineState` | lifecycle truth | values used: `running`, `paused`, `stopped` |
 
-Not configured: 3D acceleration, snapshots (`VZSnapshot`-family APIs) and audio input.
+Not configured: 3D acceleration, snapshots (`VZSnapshot`-family APIs), and audio input for Windows guests.
 
 Windows guests also set one private switch, `_setPerformanceMonitoringUnitEmulationEnabled:`, and the fine-grained traps switch (`GuestWindows`). Both are checked for at runtime.
 

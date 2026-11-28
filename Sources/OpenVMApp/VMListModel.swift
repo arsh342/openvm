@@ -17,11 +17,13 @@ final class VMListModel: ObservableObject {
 
     let transport: any HostTransport
     private let interval: Duration
+    private let devices: DevicePreferences
     private var polling: Task<Void, Never>?
 
-    init(transport: any HostTransport, interval: Duration = .seconds(1)) {
+    init(transport: any HostTransport, interval: Duration = .seconds(1), devices: DevicePreferences = DevicePreferences()) {
         self.transport = transport
         self.interval = interval
+        self.devices = devices
     }
 
     /// Starts the 1 Hz refresh. It talks only to the local socket and the registry,
@@ -113,7 +115,8 @@ final class VMListModel: ObservableObject {
 
     // MARK: actions
 
-    func start(_ vm: VmSummary) async { await act("start", vm) }
+    /// The devices the person turned on go with the start; the host honours them because this process asks.
+    func start(_ vm: VmSummary) async { await act("start", vm, extra: devices.startArguments(for: vm)) }
     func suspend(_ vm: VmSummary) async { await act("suspend", vm) }
     func resume(_ vm: VmSummary) async { await act("resume", vm) }
 
@@ -160,9 +163,9 @@ final class VMListModel: ObservableObject {
         if lastError == nil { ThumbnailStore.shared.remove(vm.uuid) }
     }
 
-    private func act(_ op: String, _ vm: VmSummary) async {
+    private func act(_ op: String, _ vm: VmSummary, extra: [(key: String, value: CBOR)] = []) async {
         do {
-            _ = try await transport.send(op, [("id", .text(vm.uuid))])
+            _ = try await transport.send(op, [("id", .text(vm.uuid))] + extra)
             lastError = nil
         } catch {
             lastError = "\(error)"

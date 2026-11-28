@@ -34,6 +34,7 @@ struct VMSettingsView: View {
                     clipboardSection
                 }
                 if model.vm.bootMode == .windows { sound }
+                if model.microphoneAvailable { microphoneSection }
                 activitySection
             }
             .formStyle(.grouped)
@@ -46,7 +47,7 @@ struct VMSettingsView: View {
                     Task { if await model.apply() { close() } }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.changes().isEmpty)
+                .disabled(!model.hasChanges)
             }
             .padding(12)
         }
@@ -103,6 +104,18 @@ struct VMSettingsView: View {
         return "This VM has no openVM tools, so it uses macOS's own clipboard sharing. It needs spice-vdagent "
             + "installed in the guest, which works on X11 desktops but not on most Wayland ones. Everything you "
             + "copy is shared, passwords too. Applied the next time the VM starts."
+    }
+
+    private var microphoneSection: some View {
+        Section("Microphone") {
+            Toggle("Let this VM use the Mac's microphone", isOn: $model.microphone)
+            Text(
+                "Takes effect the next time you start the VM from openVM. macOS asks once for permission, and its "
+                    + "orange dot shows while the guest records. A start from openvmctl or another program leaves "
+                    + "the microphone out. Some Linux desktops do not list it as an input yet; recording works."
+            )
+            .font(.callout).foregroundStyle(.secondary)
+        }
     }
 
     /// What has moved between this VM and the Mac: metadata only, kept on this Mac (docs/threat-model.md).

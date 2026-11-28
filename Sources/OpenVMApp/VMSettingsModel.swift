@@ -25,6 +25,8 @@ final class VMSettingsModel: ObservableObject {
     @Published var outbox: Bool
     /// Whether the guest prints to the Mac's printers.
     @Published var printing: Bool
+    /// Whether the guest gets the Mac's microphone when the app starts it. Kept in the app, not on the host.
+    @Published var microphone: Bool
     @Published private(set) var vm: VmSummary
     @Published private(set) var host: HostInfo?
     @Published private(set) var shares: [Share] = []
@@ -37,10 +39,13 @@ final class VMSettingsModel: ObservableObject {
     @Published private(set) var working = false
 
     private let transport: any HostTransport
+    private let devices: DevicePreferences
 
-    init(vm: VmSummary, transport: any HostTransport) {
+    init(vm: VmSummary, transport: any HostTransport, devices: DevicePreferences = DevicePreferences()) {
         self.vm = vm
         self.transport = transport
+        self.devices = devices
+        self.microphone = devices.microphone(vm.uuid)
         self.cpus = vm.cpus
         self.memoryMB = vm.memoryMB
         self.timezone = vm.timezone ?? ""
@@ -115,6 +120,12 @@ final class VMSettingsModel: ObservableObject {
 
     // MARK: saving
 
+    /// The microphone switch is shown only for a guest that can use it.
+    var microphoneAvailable: Bool { DevicePreferences.microphoneAvailable(for: vm) }
+
+    /// Whether Save has anything to do: a setting for the host, or the app's own microphone switch.
+    var hasChanges: Bool { !changes().isEmpty || microphone != devices.microphone(vm.uuid) }
+
     /// Only what differs from the VM as it is now, and only what may change now.
     func changes() -> [(key: String, value: CBOR)] {
         var out: [(key: String, value: CBOR)] = []
@@ -136,6 +147,8 @@ final class VMSettingsModel: ObservableObject {
             error = problem
             return false
         }
+        // The app's own setting first: it cannot fail, and takes effect at the next start.
+        if microphone != devices.microphone(vm.uuid) { devices.setMicrophone(vm.uuid, microphone) }
         let changed = changes()
         guard !changed.isEmpty else { return true }
         do {

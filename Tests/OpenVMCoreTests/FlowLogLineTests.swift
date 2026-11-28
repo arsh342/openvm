@@ -50,3 +50,10 @@ struct FlowLogLineTests {
         #expect(FlowLogLine(row: .text("nope")) == nil)
     }
 }
+
+extension FlowLogLineTests {
+    @Test func aMicrophoneEntryReadsAsASentence() throws {
+        let line = try #require(FlowLogLine(row: row([("kind", .text("microphone")), ("count", .uint(1))])))
+        #expect(line.sentence == "Microphone given to the guest when it started")
+    }
+}
