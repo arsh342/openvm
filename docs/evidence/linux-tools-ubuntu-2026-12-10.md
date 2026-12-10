@@ -101,8 +101,12 @@ Desktop session: GNOME on Wayland (`ubuntu_bootstra` installer, XWayland present
 
 ## Remaining acceptance for this milestone
 
-Fedora (GNOME) and Kali (Xfce/X11) runs of the same checklist, agentless
-regression (tools off), and a real Mac sleep/wake cycle. Ubuntu 26.04/GNOME
-is fully green: install, clipboard both ways, files both ways, shares both
-ways (0777 folder), drag-in, Send to Mac, printing on paper, clock, clean
-shutdown.
+Fedora (GNOME) run of the same checklist next (also exercises the installer's
+dnf path), agentless regression (tools off), and a real Mac sleep/wake cycle.
+**Kali deferred (owner, 2026-12-10):** very low user share for a desktop VM
+product, and its text installer is flaky on Virtualization.framework (one
+kernel panic, one 400%-CPU black-screen spin across two attempts; the
+successful Nov attempt needed the simple-cdd mirror workaround). Ubuntu
+26.04/GNOME is fully green: install, clipboard both ways, files both ways,
+shares both ways (0777 folder), drag-in, Send to Mac, printing on paper,
+clock, clean shutdown.
