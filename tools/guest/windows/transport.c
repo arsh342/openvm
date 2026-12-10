@@ -13,30 +13,38 @@ static SOCKET g_listen = INVALID_SOCKET;
 #define SOCK_IDLE_MS 30000
 
 #ifdef OPENVM_REAL_WIN32
-static int sock_wait(ULONGLONG *deadline) {
+static int sock_wait(ULONGLONG *deadline, unsigned long *sleep_ms) {
     if (WSAGetLastError() != WSAEWOULDBLOCK || GetTickCount64() >= *deadline)
         return 0;
-    Sleep(1);
+    /* Adaptive: 1 ms for the first waits, doubling to a 50 ms cap — a quiet
+     * peer costs tens of wakeups a second, not a thousand, and a stall is
+     * still detected within the deadline. Reset by the caller on progress. */
+    Sleep(*sleep_ms);
+    *sleep_ms = *sleep_ms < 50 ? *sleep_ms * 2 : 50;
+    if (*sleep_ms > 50)
+        *sleep_ms = 50;
     return 1;
 }
 #define SOCK_DEADLINE(d) ULONGLONG d = GetTickCount64() + SOCK_IDLE_MS
 #define SOCK_PROGRESS(d) (d = GetTickCount64() + SOCK_IDLE_MS)
 #else
-#define sock_wait(d) 0
+#define sock_wait(d, s) ((void)(s), 0)
 #define SOCK_DEADLINE(d) int d = 0
 #define SOCK_PROGRESS(d) ((void)d)
 #endif
 
 static int sock_send_all(SOCKET fd, const uint8_t *b, size_t n) {
     size_t off = 0;
+    unsigned long sleep_ms = 1;
     SOCK_DEADLINE(deadline);
     while (off < n) {
         int k = send(fd, (const char *)(b + off), (int)(n - off), 0);
-        if (k < 0 && sock_wait(&deadline))
+        if (k < 0 && sock_wait(&deadline, &sleep_ms))
             continue;
         if (k <= 0)
             return -1;
         off += (size_t)k;
+        sleep_ms = 1;
         SOCK_PROGRESS(deadline);
     }
     return 0;
@@ -44,14 +52,16 @@ static int sock_send_all(SOCKET fd, const uint8_t *b, size_t n) {
 
 static int sock_recv_all(SOCKET fd, uint8_t *b, size_t n) {
     size_t off = 0;
+    unsigned long sleep_ms = 1;
     SOCK_DEADLINE(deadline);
     while (off < n) {
         int k = recv(fd, (char *)(b + off), (int)(n - off), 0);
-        if (k < 0 && sock_wait(&deadline))
+        if (k < 0 && sock_wait(&deadline, &sleep_ms))
             continue;
         if (k <= 0)
             return -1;
         off += (size_t)k;
+        sleep_ms = 1;
         SOCK_PROGRESS(deadline);
     }
     return 0;
