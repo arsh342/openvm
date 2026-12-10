@@ -56,7 +56,19 @@ nonisolated func toolsInstallOp(_ r: VmRequest) throws -> Envelope {
         }
         try stageToolsFile(g, name: name, data: data)
     }
-    try GuestChannel.toolsInstall(g)
+    do {
+        try GuestChannel.toolsInstall(g)
+    } catch let error as GuestBootError {
+        // An agent from before this op existed answers unknownType: say what to do
+        // once (the disc installer), after which Mac-side updates work.
+        if "\(error)".contains("unknown type") {
+            return r.fail(
+                "this guest's tools are too old for Mac-side install; double-click "
+                    + "“Install openVM Tools” on the tools disc inside the guest once, "
+                    + "then Update works from here")
+        }
+        throw error
+    }
     // A working installer replaced the agent binary and the agent restarts
     // itself right after replying: wait for the new process to answer.
     var back = false
