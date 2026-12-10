@@ -137,3 +137,50 @@ The owner did the ticked ones by hand on 2026-11-13 and reported that they work
 - [x] **The app icon and the menu-bar mark**: the icon (two screens, chosen 2026-11-13) reads in the Dock, Finder and
       the app switcher in light and dark; the menu-bar mark is the same shape and follows the menu bar's colour.
       **Passes (2026-11-13, owner).**
+
+## Linux tools (from an ISO, installed from the attached tools ISO)
+
+Run per distribution (Ubuntu, Fedora, Kali): start the VM with the tools ISO attached
+(VM settings ▸ openVM tools on; new VMs default on), then in the guest:
+`sudo ./openvm-tools/install.sh` from the mounted ISO, log out and back in once.
+
+- [x] **Install + presence.** After install and re-login, the host sees the tools
+      (Settings shows them live; `openvmctl list` carries `tools`). Agent idle in the
+      guest is ~0% CPU (`top`). **Passes on Ubuntu (2026-12-10, owner):** installer ran
+      fresh + as upgrade, service active (177 KB RSS, 5 ms CPU at start), host row
+      carries `tools=true` (evidence above).
+- [x] **Clipboard both ways (focus).** Text Mac→guest on window focus, guest→Mac on
+      focus-out. Password-manager item never crosses; >512 KiB is skipped. On
+      GNOME/Wayland (Ubuntu/Fedora) note the result plainly: works via XWayland, or
+      off with the Settings explanation — either is a pass if it is obvious in the UI.
+      **Passes on Ubuntu 26.04/GNOME Wayland (2026-12-10, owner): both directions work
+      via the XWayland bridge** (`docs/evidence/linux-tools-ubuntu-2026-12-10.md`).
+      Fedora/PipeWire-desktop variants still to run.
+- [x] **Files.** `openvmctl file push/pull` round-trip a binary file byte-equal.
+      **Passes on Ubuntu (2026-12-10, owner+host): push and pull both byte-identical**
+      (`docs/evidence/linux-tools-ubuntu-2026-12-10.md`).
+- [x] **Shared folder.** Add a share in Settings; guest sees it mounted and the probe
+      round-trip passes; files written from the guest arrive on the Mac.
+      **Passes on Ubuntu (2026-12-10, owner):** reads + guest writes verified with a
+      0777 folder. Caveat: a 0755 Mac folder arrives root-owned r-x in the guest, so
+      guest writes are denied until uid mapping/permissions are decided (evidence above).
+- [x] **Drag in + Send to Mac.** Drop a file/folder on the VM window (lands on the
+      guest Desktop); send a file from the guest (lands in `~/Downloads/openVM/<vm>/`,
+      quarantined). **Both pass on Ubuntu (2026-12-10, owner):** drag-in arrived on the
+      Desktop; `drag send` → `~/Downloads/openVM/linux-vm/send-test.txt` exact contents
+      (evidence above).
+- [x] **Printing.** Guest printer list shows the Mac's printers; print a test page on
+      paper; default printer follows the Mac default. **Passes on Ubuntu (2026-12-10,
+      owner):** page printed on the EPSON L3250 with the guest text, after the spool-dir
+      permission fix (`1777` for the `lp` backend user; evidence above). Default-printer
+      following not separately exercised (single host printer).
+- [x] **Clock + sleep.** Guest clock matches the Mac after host sleep/resume; VM
+      quiesces on Mac sleep and resumes cleanly. **Passes on Ubuntu (2026-12-10,
+      owner):** clock correct at boot and after an app Pause→Resume cycle, clipboard
+      alive after resume. Caveat: an actual Mac sleep (agent quiesce path) was not
+      exercised in this session.
+- [x] **Clean shutdown.** Stop from openVM shuts the guest down cleanly (no 120 s
+      force-off wait in the common case). **Passes on Ubuntu (2026-12-10, owner):**
+      toolbar stop powers the guest off cleanly via the agent in 5–6 seconds (owner-timed).
+- [ ] **Agentless regression.** A VM with tools off still boots; Spice clipboard
+      behaves as before on X11; display resize still follows the window.

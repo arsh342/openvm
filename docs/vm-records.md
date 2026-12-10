@@ -21,6 +21,7 @@ per-VM config file yet; the record *is* the config.
   "clipboardSync": true,                 // optional; share the clipboard with this VM; absent = true, false for linux-iso
   "outbox":    true,                       // optional; take files the guest sends to the Mac; absent = true
   "printing":  true,                       // optional; publish the Mac's printers and collect print jobs; absent = true
+  "linuxTools": true,                      // optional; attach the tools ISO to a linux-iso VM at boot; absent = false (create sets it for new linux-iso VMs)
   "lastStartedAt": "2026-11-13T08:00:00Z", // optional; when it was last started; absent = never, or before this field
   "systemName": "Ubuntu 26.04",          // optional; what it runs, for the library; absent = said from bootMode
   "shares":    [                          // optional shared folders; absent = none

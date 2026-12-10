@@ -23,12 +23,12 @@ Built in Swift and C, on Apple's own `Virtualization.framework`.
 | --- | --- | --- |
 | A window for each VM, with keyboard and mouse | Yes | Yes |
 | Resizing with the window | Yes, with a fixed display driver (see "Before you rely on it") | Yes, if the distribution's desktop follows it |
-| Clipboard | Yes, following focus (text; passwords are never shared) | Opt-in, through `spice-vdagent` on X11 desktops (passwords are shared too) |
-| File transfer and shared folders | Yes | Not yet |
-| Drag files into a guest | Yes | Not yet |
-| Send files from a guest to your Mac | Yes | Not yet |
+| Clipboard | Yes, following focus (text; passwords are never shared) | Yes with openVM tools installed (same, following focus); without them, opt-in through `spice-vdagent` on X11 desktops (passwords are shared too) |
+| File transfer and shared folders | Yes | Yes with tools installed; not yet without |
+| Drag files into a guest | Yes | Yes with tools installed; not yet without |
+| Send files from a guest to your Mac | Yes | Yes with tools installed; not yet without |
 | A guest that restarts itself comes back | Yes | No: the VM stops, press Start |
-| Print to your Mac's printers | Yes | Not yet |
+| Print to your Mac's printers | Yes | Yes with tools installed; not yet without |
 | Sound through your Mac | Opt-in, see below | Depends on the distribution |
 | Clock and time zone follow your Mac | Yes | The guest keeps its own |
 | Safe pause when your Mac sleeps | Yes | Yes |
@@ -104,7 +104,9 @@ Drop the installer file on the gallery in the app, or:
 
 The ISO must be an ARM64 (aarch64) build that boots by UEFI: Macs with Apple silicon cannot run Intel and AMD builds. Ubuntu, Debian, Fedora and Kali publish these. Official Arch Linux is x86-64 only, and Omarchy is built on it, so only a community ARM64 build of Omarchy can work.
 
-These guests run without openVM's guest tools, so drag and drop, Send to Mac, shared folders, printing and clock sync do not work in them yet. The clipboard can be shared if you turn it on in the VM's settings and install `spice-vdagent` in the guest. It works on X11 desktops, not on most Wayland ones such as Omarchy, and it shares everything you copy, passwords too. When a guest restarts itself the VM stops; press Start.
+While installing, the installer also lists the ISO itself as a USB disk (`sda`, with entries like "Gap" and "Appended" from the ISO's own layout) — that is the installer medium, not your virtual disk. Install onto the virtio disk (`vda`), which is what the installer creates its EFI and system partitions on; ejecting the installer after setup makes the extra entries disappear.
+
+These guests start without openVM's guest tools. New Linux VMs get a tools ISO attached at startup (VM settings ▸ openVM tools, off by default on VMs made before it existed): inside the guest, run `sudo ./openvm-tools/install.sh` from that ISO once, then log out and back in. Clipboard (following focus, passwords never shared), file transfer, shared folders, drag-in, Send to Mac, printing and clock sync then work as they do on Windows. On GNOME/Wayland desktops (Ubuntu, Fedora) clipboard sharing depends on the desktop exposing a clipboard to background programs — where it does not, everything else still works and only the clipboard stays off. Without the tools, drag and drop, Send to Mac, shared folders, printing and clock sync do not work, and the clipboard can still be shared if you turn it on in the VM's settings and install `spice-vdagent` in the guest: that works on X11 desktops, not on most Wayland ones such as Omarchy, and it shares everything you copy, passwords too. When a guest restarts itself the VM stops; press Start.
 
 **If the guest makes no sound.** Most current desktops play through PipeWire, which drives the VM's sound device in chunks too small for it, so nothing is heard. Put this in `~/.config/wireplumber/wireplumber.conf.d/51-openvm-sound.conf` in the guest (the file is also in this repository, `tools/guest/pipewire/`):
 

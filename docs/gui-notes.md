@@ -697,3 +697,24 @@ Not yet seen in the Dock or the menu bar by a person.
 * **macOS 14 and 26.** Built and looked at on macOS 27 only. The compiler holds the code to macOS 14's APIs.
 * **The system marks' trademark rules** (Windows, Ubuntu, Fedora, Kali) have not been checked.
 * **Signing.** The app is signed ad hoc, not with a Developer ID, and not notarized.
+
+## Linux tools and performance (2026-12-10, branch `linux-tools`, in progress)
+
+* A linux-iso VM now boots with the tools ISO attached (record field `linuxTools`, on for new
+  VMs). The host probes vsock 52 after boot/resume; when the installed agent answers, the
+  summary carries `tools` and the app enables clipboard focus-sync, drag-in and the
+  share/outbox/print toggles for that guest. Display stays framework-driven either way.
+  Settings ▸ openVM tools explains the states (not installed / live / Spice fallback).
+  Acceptance is the Linux tools section of `manual-checks.md` (owner, per distro).
+* Clipboard on GNOME/Wayland: Mutter exposes no data-control protocol (web-checked
+  2026-12-10), so the guest backend tries XWayland `xclip` first there and degrades
+  quietly if neither path works; other tools are unaffected.
+* Performance pass (audit in workspace `performance_audit.md`): library polling is
+  adaptive (fast only while busy, 10x slower idle, exponential backoff when the host
+  is unreachable); thumbnail captures stop when previews are off and the timer is
+  invalidated with its controller; unchanged summaries no longer re-validate every
+  window; the printer bridge skips its registry read when no agent guest is live,
+  backs off to 15 s ticks when idle, and serves guests by runtime presence (so
+  Linux-with-tools prints too). Retina display verdict: the framework scanout path
+  is already the pixel-exact optimum; remaining display waste was around it
+  (thumbnails, Windows agent mode-set dedup — the latter still to do).
