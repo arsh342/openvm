@@ -131,10 +131,51 @@ static void test_sync(void) {
     assert(reply_has("Brother.HL-2270"));
     assert(calls_contain("lpadmin -p Canon_MX920 -E -v openvm:/Canon_MX920 -P"));
     assert(calls_contain("lpadmin -p Brother.HL-2270 -E"));
-    assert(calls_contain("lpadmin -d Canon_MX920"));
+    /* The fake lpstat -d already reports Canon as the default: no -d call. */
+    assert(!calls_contain("lpadmin -d"));
     /* The fake lpstat reports a queue named Stale that the host no longer has. */
     assert(calls_contain("lpadmin -x Stale"));
     assert(!calls_contain("lpadmin -x Canon_MX920"));
+}
+
+/* The identical sync again (the host resends after its own restart, and
+ * retries see the same list): answered from the agent's memory, with no
+ * lpadmin/lpstat work at all. */
+static void test_sync_repeat_is_a_no_op(void) {
+    static struct request r;
+    const char *names[] = {"Canon_MX920", "Brother.HL-2270"};
+
+    reset_calls();
+    begin(&r);
+    add_text(&r, "op", "sync");
+    add_names(&r, names, 2);
+    add_text(&r, "default", "Canon_MX920");
+    dispatch(&r);
+    assert(!reply_has("error"));
+    assert(reply_has("Brother.HL-2270"));
+    assert(!calls_contain("lpadmin"));
+}
+
+/* A queue that is already ours is not recreated; only the missing one is made,
+ * and the default is set because lpstat -d reports a different one. */
+static void test_sync_skips_existing_queues(void) {
+    static struct request r;
+    const char *names[] = {"Epson_X", "Canon_MX920"};
+    FILE *f = fopen(getenv("OVM_TEST_QUEUES"), "w");
+    assert(f);
+    fputs("device for Epson_X: openvm:/Epson_X\n", f);
+    fclose(f);
+
+    reset_calls();
+    begin(&r);
+    add_text(&r, "op", "sync");
+    add_names(&r, names, 2);
+    add_text(&r, "default", "Epson_X");
+    dispatch(&r);
+    assert(!reply_has("error"));
+    assert(!calls_contain("lpadmin -p Epson_X"));
+    assert(calls_contain("lpadmin -p Canon_MX920 -E"));
+    assert(calls_contain("lpadmin -d Epson_X"));
 }
 
 /* A name with shell meaning is refused whole: no queue is touched. */
@@ -275,12 +316,14 @@ static void test_unknown_op(void) {
 
 int main(void) {
     test_sync();
+    test_sync_repeat_is_a_no_op();
     test_sync_refuses_hostile_names();
     test_list();
     test_jobs_list_only_finished_regular_files();
     test_fetch();
     test_done();
     test_page();
+    test_sync_skips_existing_queues();
     test_unknown_op();
     puts("test-printer-agent: all checks passed");
     return 0;

@@ -66,6 +66,16 @@ static int apply_timezone(const char *tz, char *reason, size_t cap) {
         snprintf(reason, cap, "unknown timezone %s", tz);
         return 0;
     }
+    /* Already there: the common case on every resume after the first. Checking the
+     * link itself (not memory) keeps this correct even if something else changed
+     * /etc/localtime under us — then it differs and is put right below. */
+    char current[512];
+    ssize_t m = readlink(OPENVM_LOCALTIME_PATH, current, sizeof current - 1);
+    if (m > 0) {
+        current[m] = '\0';
+        if (strcmp(current, zone) == 0)
+            return 1;
+    }
     if (unlink(OPENVM_LOCALTIME_PATH) != 0 && errno != ENOENT) {
         snprintf(reason, cap, "could not set guest timezone (%s)", strerror(errno));
         return 0;

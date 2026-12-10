@@ -128,6 +128,45 @@ static void printer_reply(int fd, uint64_t cid, const char *error, char names[][
     free(w);
 }
 
+/* Whether `name` is already one of ours (have[] from own_queues). */
+static int queue_held(char have[][PRINTER_NAME_MAX], size_t held, const char *name) {
+    for (size_t i = 0; i < held; i++)
+        if (strcmp(have[i], name) == 0)
+            return 1;
+    return 0;
+}
+
+/* The CUPS default printer, as `lpstat -d` reports it. 0 when there is none or
+ * the answer could not be read — the caller then simply sets it, as before. */
+static int current_default(char *out, size_t cap) {
+    FILE *pipe = popen("LC_ALL=C lpstat -d 2>/dev/null", "r");
+    if (pipe == NULL)
+        return 0;
+    char line[320];
+    int found = 0;
+    if (fgets(line, sizeof line, pipe) != NULL) {
+        static const char *prefixes[] = {"system default destination: ", "destination: "};
+        for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0] && !found; i++) {
+            size_t plen = strlen(prefixes[i]);
+            if (strncmp(line, prefixes[i], plen) == 0) {
+                const char *name = line + plen;
+                size_t len = strcspn(name, "\r\n");
+                char token[PRINTER_NAME_MAX];
+                if (len > 0 && len < sizeof token) {
+                    memcpy(token, name, len);
+                    token[len] = '\0';
+                    if (valid_printer_name(token)) {
+                        snprintf(out, cap, "%s", token);
+                        found = 1;
+                    }
+                }
+            }
+        }
+    }
+    pclose(pipe);
+    return found;
+}
+
 static void printer_sync(int fd, const uint8_t *body, const struct ovmc_pair *pairs, size_t count,
                          uint64_t cid) {
     char wanted[PRINTER_MAX][PRINTER_NAME_MAX];
@@ -146,12 +185,37 @@ static void printer_sync(int fd, const uint8_t *body, const struct ovmc_pair *pa
         printer_reply(fd, cid, "sync has an invalid default printer", NULL, -1);
         return;
     }
-    /* A guest without CUPS is fine until there is something to print to. */
-    int probe = system("command -v lpadmin >/dev/null 2>&1");
-    if (probe != 0) {
-        fprintf(stderr, "openvm-tools: no lpadmin (status %d, PATH=%s)\n", probe, getenv("PATH"));
-        printer_reply(fd, cid, n ? "CUPS is not installed in this guest" : NULL, NULL, n ? -1 : 0);
-        return;
+    /* The last list this process synced successfully. The host resends a sync
+     * after its own restart and on some retries; answering from memory keeps
+     * lpadmin/lpstat processes (and the CUPS churn they cause) out of it. */
+    static char synced[PRINTER_MAX][PRINTER_NAME_MAX];
+    static long synced_n = -1;
+    static char synced_default[PRINTER_NAME_MAX] = "";
+    if (synced_n == n && strcmp(synced_default, fallback) == 0) {
+        int same = 1;
+        for (long j = 0; j < n && same; j++) {
+            same = 0;
+            for (long i = 0; i < synced_n; i++)
+                same |= strcmp(synced[i], wanted[j]) == 0;
+        }
+        if (same) {
+            printer_reply(fd, cid, NULL, wanted, n);
+            return;
+        }
+    }
+    /* A guest without CUPS is fine until there is something to print to. Once
+     * lpadmin has been seen it is not probed for again this process. */
+    static int lpadmin_seen;
+    if (!lpadmin_seen) {
+        int probe = system("command -v lpadmin >/dev/null 2>&1");
+        if (probe != 0) {
+            fprintf(stderr, "openvm-tools: no lpadmin (status %d, PATH=%s)\n", probe,
+                    getenv("PATH"));
+            printer_reply(fd, cid, n ? "CUPS is not installed in this guest" : NULL, NULL,
+                          n ? -1 : 0);
+            return;
+        }
+        lpadmin_seen = 1;
     }
     size_t held = own_queues(have, PRINTER_MAX);
     for (size_t i = 0; i < held; i++) {
@@ -162,7 +226,11 @@ static void printer_sync(int fd, const uint8_t *body, const struct ovmc_pair *pa
             (void)printer_shell("lpadmin -x %s 2>&1", have[i], NULL);
     }
     for (long j = 0; j < n; j++) {
-        /* Our PPD ends the filter chain at PDF; openvm:/ is the backend. */
+        /* A queue that is already ours needs no recreate: lpadmin -p on an
+         * existing queue is the slow path this avoids. Our PPD ends the filter
+         * chain at PDF; openvm:/ is the backend. */
+        if (queue_held(have, held, wanted[j]))
+            continue;
         if (!printer_shell("lpadmin -p %s -E -v openvm:/%s -P " OPENVM_PRINT_PPD " 2>&1", wanted[j],
                            wanted[j])) {
             printer_reply(fd, cid,
@@ -171,9 +239,22 @@ static void printer_sync(int fd, const uint8_t *body, const struct ovmc_pair *pa
             return;
         }
     }
-    if (fallback[0] && !printer_shell("lpadmin -d %s 2>&1", fallback, NULL))
-        fprintf(stderr, "openvm-tools: could not set default printer %s\n", fallback);
+    int default_ok = 1;
+    if (fallback[0]) {
+        char current[PRINTER_NAME_MAX] = "";
+        if (current_default(current, sizeof current) && strcmp(current, fallback) == 0) {
+            /* already the default */
+        } else if (!printer_shell("lpadmin -d %s 2>&1", fallback, NULL)) {
+            fprintf(stderr, "openvm-tools: could not set default printer %s\n", fallback);
+            default_ok = 0;
+        }
+    }
     fprintf(stderr, "openvm-tools: printers synced (%ld)\n", n);
+    if (default_ok) {
+        memcpy(synced, wanted, sizeof synced);
+        synced_n = n;
+        snprintf(synced_default, sizeof synced_default, "%s", fallback);
+    }
     printer_reply(fd, cid, NULL, wanted, n);
 }
 

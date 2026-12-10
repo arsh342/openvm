@@ -82,8 +82,25 @@ static void handle_timesync(SOCKET fd, const uint8_t *body, const struct ovmc_pa
         }
         if (win_tz == NULL)
             tz_error = "timezone has no Windows mapping in this agent";
-        else if (!set_windows_timezone(win_tz))
-            tz_error = "could not apply the timezone (tzutil /s failed)";
+        else {
+            /* Already that zone (the usual case on a resume): tzutil is a process
+             * spawn to set what is set. Comparing with the zone Windows reports
+             * keeps this right even if the guest zone was changed by hand. */
+            int already = 0;
+            DYNAMIC_TIME_ZONE_INFORMATION current;
+            DWORD r = GetDynamicTimeZoneInformation(&current);
+            if (r == TIME_ZONE_ID_STANDARD || r == TIME_ZONE_ID_DAYLIGHT) {
+                const WCHAR *a = current.TimeZoneKeyName;
+                const WCHAR *b = win_tz;
+                while (*a && *a == *b) {
+                    a++;
+                    b++;
+                }
+                already = *a == *b;
+            }
+            if (!already && !set_windows_timezone(win_tz))
+                tz_error = "could not apply the timezone (tzutil /s failed)";
+        }
 #endif
         if (tz_error != NULL) {
             ovmc_whdr(&w, 5, 2);

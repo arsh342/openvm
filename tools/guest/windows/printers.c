@@ -176,6 +176,9 @@ static void printer_pending(SOCKET fd, uint64_t cid) {
     if (w.ok)
         write_reply(fd, T_PRINTER_REPLY, w.b, w.n);
 }
+
+/* Defined with the other spooler queries below; used by printer_sync. */
+static int queues_match(char wanted[][PRINTER_NAME_MAX], long n);
 #endif
 
 static void printer_sync(SOCKET fd, const uint8_t *body, const struct ovmc_pair *pairs,
@@ -225,6 +228,14 @@ static void printer_sync(SOCKET fd, const uint8_t *body, const struct ovmc_pair 
         g_sync.thread = NULL;
         finished = ovmc_strcmp(g_sync.names, joined) == 0; /* the host's list may have moved on */
     }
+    if (!finished && g_sync.thread == NULL && queues_match(wanted, n)) {
+        /* The queues already match (this process, or the machine, restarted since
+         * they were made): printers.ps1 would only remake them, seconds of work
+         * and a spooler restart for nothing. */
+        ovmc_memcpy(g_sync.names, joined, j + 1);
+        g_sync.ok = 1;
+        finished = 1;
+    }
     if (!finished) {
         ovmc_memcpy(g_sync.names, joined, j + 1);
         g_sync.thread = CreateThread(NULL, 0, printer_sync_thread, NULL, 0, NULL);
@@ -240,14 +251,18 @@ static void printer_sync(SOCKET fd, const uint8_t *body, const struct ovmc_pair 
         printer_reply(fd, cid, g_sync.why[0] ? g_sync.why : "could not run printers.ps1", NULL, -1);
         return;
     }
-    if (fallback[0]) {
-        /* The default printer is per user. Nobody logged on yet is not an
+    static char synced_default[PRINTER_NAME_MAX];
+    if (fallback[0] && ovmc_strcmp(synced_default, fallback) != 0) {
+        /* The default printer is per user, and setting it spawns the session
+         * helper: only when it actually changed. Nobody logged on yet is not an
          * error: the next change of default reaches them. */
         WCHAR mode[PRINTER_NAME_MAX + 24];
         swprintf(mode, sizeof mode / sizeof mode[0], L"--default-printer %hs", fallback);
         uint8_t reply[160];
         size_t got = 0;
-        if (!run_in_user_session(mode, NULL, 0, reply, sizeof reply, &got))
+        if (run_in_user_session(mode, NULL, 0, reply, sizeof reply, &got))
+            ovmc_memcpy(synced_default, fallback, ovmc_strlen(fallback) + 1);
+        else
             agent_log("default printer not set: %s",
                       g_helper_error ? g_helper_error : "helper failed");
     }
@@ -257,6 +272,49 @@ static void printer_sync(SOCKET fd, const uint8_t *body, const struct ovmc_pair 
     printer_reply(fd, cid, "printing needs the real Win32 build", NULL, -1);
 #endif
 }
+
+#ifdef OPENVM_REAL_WIN32
+/* Our queues: local printers whose port is a spool file in WIN_SPOOL_DIR (an
+ * idle queue has no port file, but the spooler still knows its port). */
+static long own_printer_names(char names[][PRINTER_NAME_MAX], long cap) {
+    static uint8_t info[256 * 1024];
+    DWORD need = 0, returned = 0;
+    EnumPrintersW(PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &need, &returned);
+    long n = 0;
+    if (need <= sizeof info &&
+        EnumPrintersW(PRINTER_ENUM_LOCAL, NULL, 2, info, sizeof info, &need, &returned)) {
+        const PRINTER_INFO_2W *p = (const PRINTER_INFO_2W *)info;
+        for (DWORD i = 0; i < returned && n < cap; i++) {
+            static const WCHAR prefix[] = WIN_SPOOL_DIR L"\\";
+            const WCHAR *port = p[i].pPortName;
+            size_t k = 0;
+            while (prefix[k] && port && port[k] == prefix[k])
+                k++;
+            if (prefix[k] != 0)
+                continue;
+            if (wide_to_utf8(p[i].pPrinterName, names[n], PRINTER_NAME_MAX) > 0)
+                n++;
+        }
+    }
+    return n;
+}
+
+/* Whether the queues already on the machine are exactly the wanted set. */
+static int queues_match(char wanted[][PRINTER_NAME_MAX], long n) {
+    static char have[PRINTER_MAX][PRINTER_NAME_MAX];
+    long held = own_printer_names(have, PRINTER_MAX);
+    if (held != n)
+        return 0;
+    for (long j = 0; j < n; j++) {
+        int found = 0;
+        for (long i = 0; i < held; i++)
+            found |= ovmc_strcmp(have[i], wanted[j]) == 0;
+        if (!found)
+            return 0;
+    }
+    return 1;
+}
+#endif
 
 #ifdef OPENVM_REAL_WIN32
 /* Finished jobs are moved aside under a name of their own. A rename that fails
@@ -434,29 +492,8 @@ static void handle_printer(SOCKET fd, const uint8_t *body, const struct ovmc_pai
 
     if (oplen == 4 && ovmc_memcmp(optext, "list", 4) == 0) {
 #ifdef OPENVM_REAL_WIN32
-        /* A queue's port file is named after it, but an idle queue has no file:
-         * the names live in the ports the spooler knows. */
         static char names[PRINTER_MAX][PRINTER_NAME_MAX];
-        long n = 0;
-        DWORD need = 0, returned = 0;
-        EnumPrintersW(PRINTER_ENUM_LOCAL, NULL, 2, NULL, 0, &need, &returned);
-        static uint8_t info[256 * 1024];
-        if (need <= sizeof info &&
-            EnumPrintersW(PRINTER_ENUM_LOCAL, NULL, 2, info, sizeof info, &need, &returned)) {
-            const PRINTER_INFO_2W *p = (const PRINTER_INFO_2W *)info;
-            for (DWORD i = 0; i < returned && n < PRINTER_MAX; i++) {
-                static const WCHAR prefix[] = WIN_SPOOL_DIR L"\\";
-                const WCHAR *port = p[i].pPortName;
-                size_t k = 0;
-                while (prefix[k] && port && port[k] == prefix[k])
-                    k++;
-                if (prefix[k] != 0)
-                    continue;
-                if (wide_to_utf8(p[i].pPrinterName, names[n], PRINTER_NAME_MAX) > 0)
-                    n++;
-            }
-        }
-        printer_reply(fd, cid, NULL, names, n);
+        printer_reply(fd, cid, NULL, names, own_printer_names(names, PRINTER_MAX));
 #else
         printer_reply(fd, cid, NULL, NULL, 0);
 #endif
