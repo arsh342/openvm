@@ -45,8 +45,10 @@ messages.
   recording indicator still shows. Closing this fully needs the app to ask before starting a VM whose device
   settings changed since the last start; not built.
 * **Data that passes through a framework device is not checked or logged item by item.** These are the Linux
-  clipboard (Spice agent, no filter, set when the VM starts), the guest's writes into a shared folder (virtio-fs),
-  and sound. Their switches take effect when the VM next starts (the clipboard) or when the share is removed.
+  clipboard through the framework's Spice agent when openVM tools are not installed (no filter, set when the VM
+  starts; with tools installed the agent path is checked like Windows, below), the guest's writes into a shared
+  folder (virtio-fs), and sound. Their switches take effect when the VM next starts (the clipboard) or when the
+  share is removed.
 * **The Windows sound driver is test-signed by a third party.** Turning sound on puts the guest in Test Mode and
   trusts that party's certificate inside the guest ([Windows guests](windows-guests.md#sound)).
 
@@ -58,7 +60,8 @@ messages.
 | --- | --- | --- | --- | --- | --- | --- |
 | Every guest reply | guest → host | OVMC over vsock | `FrameDecoder.feed`, `CBOR.decode`, `EnvelopeCodec.decode`, `GuestChannel.exchange` | `DecoderFuzzTests`, `HostileReplyTests`, `GuestReadinessTests`, `FrameTests`, `CBORTests` | no | — |
 | Clipboard (Windows) | both | OVMC 8/9 | `ClipboardPolicy` (app; private items never leave) and `clipboardRefusal` (host, every client) | `ClipboardPolicyTests`, `GrantTests` | size | live |
-| Clipboard (Linux) | both | framework Spice agent | at configuration, `GuestLinuxISO.clipboardConsoles` | — | no | next start |
+| Clipboard (Linux, tools installed) | both | OVMC 8/9 | `ClipboardPolicy` (app; private items never leave) and `clipboardRefusal` (host, every client) | `ClipboardPolicyTests`, `GrantTests` | size | live |
+| Clipboard (Linux, no tools) | both | framework Spice agent | at configuration, `GuestLinuxISO.clipboardConsoles` | — | no | next start |
 | Send to Mac (outbox) | guest → host | virtio-fs share | `OutboxRules.vet`, then again on the Mac in `OutboxIntake.place`; the watcher stops with the switch | `OutboxRulesTests`, `OutboxIntakeTests` | each file and refusal | live |
 | Print jobs | guest → host | OVMC 20/21, polled | `PrinterBridge.plan` (the switch), `Printing.parseJobs`, `Printing.refusal`, chunk size and `Printing.isPDF` in `PrinterBridge.take` | `PrintingTests`, `GrantTests` | each job and refusal | live |
 | `file pull`, display capture | guest → host | OVMC 10/11, 24/25 | the protocol carries a basename only (`[A-Za-z0-9._-]+`); the user starts it and picks the Mac path | `test-file-agent` | each file | — |

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Linux guests installed from their own ISO can install openVM's tools from an attached tools ISO (new Linux VMs attach it by default): clipboard following focus, file transfer, shared folders, drag-and-drop in, Send to Mac, printing and clock sync then work as they do on Windows. Without the tools, the Spice clipboard is unchanged. Display resizing stays the framework's own.
+* Building Windows media downloads a pinned wimlib on first use when the Mac has none, instead of needing the helper VM's files first; the helper VM remains the offline fallback.
+* Performance: the library refresh polls fast only while something is in flight and backs off when idle or unreachable; thumbnail captures stop when previews are off and their timer no longer outlives its window; the printer bridge idles at a slow tick and skips its registry read when no guest is live; unchanged VM summaries no longer re-validate every window.
+
 ## 0.1.0-beta.1 (2026-11-14)
 
 First public version, a beta.

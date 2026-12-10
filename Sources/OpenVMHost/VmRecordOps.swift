@@ -31,6 +31,8 @@ nonisolated func vmRow(_ rec: VmRecord) -> [(key: String, value: CBOR)] {
     row.append(("clipboardSync", .bool(rec.syncsClipboard)))
     row.append(("outbox", .bool(rec.acceptsOutbox)))
     row.append(("printing", .bool(rec.printsJobs)))
+    if rec.mode == .linuxISO { row.append(("linuxTools", .bool(rec.installsTools))) }
+    if liveVMs.peek(rec.uuid)?.hasAgent == true { row.append(("tools", .bool(true))) }
     if rec.bootMode == .linuxISO, rec.installMediaPath != nil { row.append(("installerAttached", .bool(true))) }
     if let started = rec.lastStartedAt { row.append(("lastStartedAt", .text(started))) }
     if let system = rec.systemName { row.append(("systemName", .text(system))) }
@@ -95,6 +97,12 @@ nonisolated func createVm(_ r: VmRequest) throws -> Envelope {
         installMediaPath = URL(fileURLWithPath: path).standardizedFileURL.path
     }
     if bootMode == .linuxISO, installMediaPath == nil { return r.fail("--boot-mode linux-iso needs --install-media <iso>") }
+    // New linux-iso VMs offer the tools ISO by default; --linux-tools=false turns it off.
+    var linuxTools: Bool?
+    if bootMode == .linuxISO {
+        linuxTools = true
+        if case .bool(let on)? = r.arg("linux-tools") { linuxTools = on }
+    }
     var systemName: String?
     if case .text(let system)? = r.arg("system-name") {
         guard VmRegistry.validSystemName(system) else { return r.fail("system-name must be one line of 1 to 80 characters") }
@@ -129,7 +137,7 @@ nonisolated func createVm(_ r: VmRequest) throws -> Envelope {
             name: name, cpus: cpus, memoryMB: memoryMB,
             diskPath: diskURL.path, bootMode: bootMode,
             variableStorePath: variableStorePath,
-            installMediaPath: installMediaPath, systemName: systemName)
+            installMediaPath: installMediaPath, systemName: systemName, linuxTools: linuxTools)
     } catch {
         try? FileManager.default.removeItem(at: diskDirectory)
         throw error
@@ -223,11 +231,13 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     if case .bool(let on)? = r.arg("outbox") { outbox = on }
     var printing: Bool?
     if case .bool(let on)? = r.arg("printing") { printing = on }
+    var linuxTools: Bool?
+    if case .bool(let on)? = r.arg("linux-tools") { linuxTools = on }
     guard cpus != nil || memoryMB != nil || timezone != nil || bootMode != nil || variableStorePath != nil
-        || clipboardSync != nil || outbox != nil || printing != nil
+        || clipboardSync != nil || outbox != nil || printing != nil || linuxTools != nil
     else {
         return r.fail(
-            "set requires at least one of cpus, memoryMB, tz, boot-mode, variable-store-path, clipboard-sync, outbox, printing")
+            "set requires at least one of cpus, memoryMB, tz, boot-mode, variable-store-path, clipboard-sync, outbox, printing, linux-tools")
     }
     if let problem = validateResources(cpus: cpus, memoryMB: memoryMB, limits: .current) { return r.fail(problem) }
     let record = try registry.resolve(id)
@@ -235,9 +245,9 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     if bootMode != nil, record.isRetiredAlpine { return r.fail(record.retiredAlpineMessage) }
     // CPUs, memory and the boot setup are read at boot; the time zone and the clipboard policy
     // are not, so they can change while the VM runs.
-    if cpus != nil || memoryMB != nil || bootMode != nil || variableStorePath != nil {
+    if cpus != nil || memoryMB != nil || bootMode != nil || variableStorePath != nil || linuxTools != nil {
         guard record.state == .stopped else {
-            return r.fail("changing CPUs or memory needs a stopped VM (state=\(record.state.rawValue))")
+            return r.fail("changing CPUs, memory or boot setup needs a stopped VM (state=\(record.state.rawValue))")
         }
         guard liveVMs.peek(record.uuid) == nil else {
             // defensive: a stopped record with a live handle should not exist
@@ -247,7 +257,7 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     _ = try registry.set(
         record.uuid, cpus: cpus, memoryMB: memoryMB, timezone: timezone, bootMode: bootMode,
         variableStorePath: variableStorePath, clipboardSync: clipboardSync, outbox: outbox,
-        printing: printing)
+        printing: printing, linuxTools: linuxTools)
     var applied: [String] = []
     if let cpus { applied.append("cpus=\(cpus)") }
     if let memoryMB { applied.append("memoryMB=\(memoryMB)") }
@@ -256,6 +266,7 @@ nonisolated func setVm(_ r: VmRequest) throws -> Envelope {
     if let variableStorePath { applied.append("variable-store-path=\(variableStorePath)") }
     if let clipboardSync { applied.append("clipboard-sync=\(clipboardSync)") }
     if let printing { applied.append("printing=\(printing)") }  // the printer bridge reads it on its next pass
+    if let linuxTools { applied.append("linux-tools=\(linuxTools)") }
     if let outbox {
         applied.append("outbox=\(outbox)")
         // A running guest's watcher follows the switch at once.

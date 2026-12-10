@@ -24,6 +24,11 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
     public let outbox: Bool
     /// Whether the guest prints to the Mac's printers (on unless the host says otherwise).
     public let printing: Bool
+    /// A linux-iso VM's tools ISO is attached at boot (the person installs from it in the guest).
+    public let linuxTools: Bool
+    /// The guest's openVM tools answered on the channel this boot: clipboard, files and the
+    /// other agent flows are live. Only ever true while the VM is running.
+    public let tools: Bool
     /// A distribution's installer ISO is still attached to this VM.
     public let installerAttached: Bool
     /// When the VM was last started. Nil if never, or if the host is older than this field.
@@ -65,6 +70,8 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
         self.diskBytes = number("diskBytes")
         self.timezone = text("timezone")
         self.installing = flag("installing")
+        self.linuxTools = flag("linuxTools")
+        self.tools = flag("tools")
         self.installerAttached = flag("installerAttached")
         self.dropping = flag("dropping")
         self.lastStarted = text("lastStartedAt").flatMap(VmRegistry.iso8601.date(from:))

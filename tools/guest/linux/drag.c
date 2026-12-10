@@ -209,9 +209,16 @@ static int drop_mount_share(const char *share) {
     (void)share;
     return 1;
 #else
+    /* Fast path: the drops entry is already visible, so the tag is mounted and
+     * fresh — no guest-wide sync/drop_caches dance for every drop. */
+    char visible[256];
+    snprintf(visible, sizeof visible, "%s/drops/%s", OPENVM_FS_ROOT, share);
+    struct stat vst;
+    if (stat(visible, &vst) == 0 && S_ISDIR(vst.st_mode))
+        return 1;
     char cmd[512];
     snprintf(cmd, sizeof cmd,
-             "modprobe virtiofs 2>/dev/null; sync; echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
+             "modprobe virtiofs 2>/dev/null; echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
              "mkdir -p " OPENVM_FS_ROOT " && "
              "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
              "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } >/dev/null 2>&1; "
@@ -340,6 +347,30 @@ static void drag_status(int fd, uint64_t cid) {
 #ifndef OPENVM_SEND_BIN
 #define OPENVM_SEND_BIN "/usr/local/bin/openvm-send"
 #endif
+
+/* The send tool writes to OPENVM_FS_ROOT/outbox, which exists only once the
+ * virtio-fs tag is mounted there — a user share mount does it, a send on a
+ * guest with no shares mounted yet does not. Mount it here (fast path first:
+ * already visible means mounted and fresh). */
+static int send_mount_outbox(void) {
+    char outbox[256];
+    snprintf(outbox, sizeof outbox, "%s/outbox", OPENVM_FS_ROOT);
+    struct stat st;
+    if (stat(outbox, &st) == 0 && S_ISDIR(st.st_mode))
+        return 1;
+    char cmd[512];
+    snprintf(cmd, sizeof cmd,
+             "modprobe virtiofs 2>/dev/null; "
+             "mkdir -p " OPENVM_FS_ROOT " && "
+             "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
+             "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } >/dev/null 2>&1; "
+             "[ -d '%s' ]",
+             outbox);
+    if (system(cmd) != 0)
+        return 0;
+    return stat(outbox, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static void drag_send(int fd, const uint8_t *body, const struct ovmc_pair *pairs, size_t count,
                       uint64_t cid) {
     char path[256];
@@ -350,6 +381,10 @@ static void drag_send(int fd, const uint8_t *body, const struct ovmc_pair *pairs
     }
     if (!drop_session_user(&uid)) {
         drag_response(fd, cid, 0, "no user is logged on to the guest desktop");
+        return;
+    }
+    if (!send_mount_outbox()) {
+        drag_response(fd, cid, 0, "could not mount the outbox share");
         return;
     }
     pid_t pid = fork();

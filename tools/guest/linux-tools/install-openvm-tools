@@ -1,0 +1,13 @@
+#!/bin/sh
+# Finds the openVM tools ISO wherever it is mounted and runs its installer
+# elevated. Launched by "Install openVM Tools" on the ISO itself.
+for d in "/run/media/$USER/OPENVMLINUXTOOLS/openvm-tools" \
+         "/media/$USER/OPENVMLINUXTOOLS/openvm-tools" \
+         /run/media/$USER/*/openvm-tools /media/$USER/*/openvm-tools \
+         /mnt/openvm-tools /media/openvm-tools; do
+    if [ -f "$d/install.sh" ]; then
+        exec pkexec "$d/install.sh"
+    fi
+done
+echo "openVM tools ISO not found. Mount it and try again." >&2
+exit 1

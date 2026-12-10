@@ -20,7 +20,15 @@ final class VMWindowController: NSWindowController, NSWindowDelegate {
     private let resizer: ResizeCoalescer
     private let clipboard: ClipboardSync
     private let drops: DropSession
-    private var thumbnailTimer: Timer?
+    // nonisolated(unsafe): deinit (nonisolated) must invalidate it; all other access is
+    // MainActor, and Timer.invalidate is safe from any thread.
+    nonisolated(unsafe) private var thumbnailTimer: Timer?
+
+    deinit {
+        // The run loop retains the timer itself; without this a deleted VM's window keeps
+        // firing captures forever (the closure is weak, the timer is not).
+        thumbnailTimer?.invalidate()
+    }
     private(set) var vm: VmSummary
     private(set) var state: VMWindowState = .stopped
     private var stopNoticeShown = false
@@ -98,7 +106,7 @@ final class VMWindowController: NSWindowController, NSWindowDelegate {
     private func wireDrops() {
         machineView.acceptsDrops = { [weak self] in
             guard let self else { return false }
-            return self.state == .running && self.vm.bootMode.hasAgent && !self.drops.isRunning
+            return self.state == .running && (self.vm.bootMode.hasAgent || self.vm.tools) && !self.drops.isRunning
         }
         machineView.onFiles = { [weak self] urls, cleanup in
             guard let self else { return }
@@ -136,7 +144,11 @@ final class VMWindowController: NSWindowController, NSWindowDelegate {
     /// Takes a picture of the guest's screen for the library card. Skipped unless a guest is showing.
     /// A blank capture is dropped by the store, so a view that cannot be read leaves the old picture.
     func captureThumbnail() {
-        guard state.showsScreen, !machineView.isHidden, machineView.bounds.width > 10,
+        // No capture when previews are off: the picture would never be shown, and rendering a
+        // full-size bitmap just to discard it is pure cost (also the setting's screen-sharing
+        // privacy purpose — an off preview must not be captured at all).
+        guard AppSettingsModel.shared.showsPreviews,
+            state.showsScreen, !machineView.isHidden, machineView.bounds.width > 10,
             let rep = machineView.bitmapImageRepForCachingDisplay(in: machineView.bounds)
         else { return }
         machineView.cacheDisplay(in: machineView.bounds, to: rep)
@@ -201,7 +213,7 @@ final class VMWindowController: NSWindowController, NSWindowDelegate {
     func update(_ vm: VmSummary) {
         self.vm = vm
         let before = state
-        clipboard.setEnabled(vm.clipboardSync && vm.bootMode.hasAgent)
+        clipboard.setEnabled(vm.clipboardSync && (vm.bootMode.hasAgent || vm.tools))
         let machine = OpenVMHost.liveMachine(vm.uuid)
         state = VMWindowState.from(vm, hasMachine: machine != nil)
         if state.showsScreen {

@@ -28,6 +28,8 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
     }
 
     private let tick: TimeInterval = 3
+    /// Consecutive passes with no guest work; backed off to 15 s ticks (bridge thread only).
+    private var idleStreak = 0
     private let hostScanEvery: TimeInterval = 30
     private let retryAfter: TimeInterval = 15
     private let jobsPerTick = 8
@@ -51,48 +53,67 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         Thread.detachNewThread { [self] in
             while true {
                 pass()
-                Thread.sleep(forTimeInterval: tick)
+                // An idle bridge ticks rarely: no guest exchange happens below anyway, and
+                // a printed job waits at most one backed-off tick longer.
+                Thread.sleep(forTimeInterval: idleStreak >= 3 ? 15 : tick)
             }
         }
     }
 
     private func pass() {
+        // Fast path: with no live agent guest there is nothing to publish or collect, and
+        // re-reading the registry every tick for that answer is pure waste.
+        guard liveVMs.ids().contains(where: { liveVMs.peek($0)?.hasAgent == true }) else {
+            idleStreak += 1
+            return
+        }
         guard let records = try? registry.list() else { return }
+        // Runtime presence, not boot mode: a linux-iso guest with tools installed prints too.
         let running = records.filter {
-            $0.state == .running && $0.mode.hasAgent && liveVMs.peek($0.uuid) != nil
+            $0.state == .running && liveVMs.peek($0.uuid)?.hasAgent == true
         }
         // By live machine, not by `running`: a suspended guest keeps its queues, and
         // forgetting them made every resume re-run a sync that holds the agent.
         vms = vms.filter { liveVMs.peek($0.key) != nil }
-        guard !running.isEmpty else { return }
+        guard !running.isEmpty else {
+            idleStreak += 1
+            return
+        }
         if Date().timeIntervalSince(hostScannedAt) >= hostScanEvery { scanHost() }
+        var worked = false
         for record in running {
             guard let guest = liveVMs.peek(record.uuid) else { continue }
-            serve(record, guest)
+            if serve(record, guest) { worked = true }
         }
+        idleStreak = worked ? 0 : idleStreak + 1
     }
 
-    private func serve(_ record: VmRecord, _ guest: LiveGuest) {
+    /// True when this pass published or collected something (keeps the bridge ticking fast).
+    private func serve(_ record: VmRecord, _ guest: LiveGuest) -> Bool {
         let boot = guest.boot
         var state = vms[record.uuid].flatMap { $0.boot == boot ? $0 : nil } ?? VMState(boot: boot)
         defer { vms[record.uuid] = state }
-        guard Date() >= state.retryAt else { return }
+        guard Date() >= state.retryAt else { return false }
         let plan = Self.plan(host: host, printsJobs: record.printsJobs)
+        var worked = false
         do {
             if state.published != plan.publish {
-                guard try publish(plan.publish, to: guest) else { return }
+                guard try publish(plan.publish, to: guest) else { return false }
                 state.published = plan.publish
+                worked = true
                 note("openvmd: \(record.name): published \(plan.publish.printers.count) printer(s)")
             }
-            if plan.collect { try collect(record, guest) }
+            if plan.collect, try collect(record, guest) > 0 { worked = true }
             if state.lastError != nil { note("openvmd: \(record.name): printing channel recovered") }
             state.lastError = nil
+            return worked
         } catch {
             // Each new reason is worth a line; the same one every retry is not.
             let reason = "\(error)"
             if state.lastError != reason { note("openvmd: \(record.name): printing unavailable: \(reason)") }
             state.lastError = reason
             state.retryAt = Date().addingTimeInterval(retryAfter)
+            return false
         }
     }
 
@@ -115,9 +136,10 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         return !Printing.syncIsPending(try GuestChannel.printer(guest, body: .map(body), timeoutSeconds: 60))
     }
 
-    private func collect(_ record: VmRecord, _ guest: LiveGuest) throws {
+    private func collect(_ record: VmRecord, _ guest: LiveGuest) throws -> Int {
         let reply = try GuestChannel.printer(guest, body: .map([("op", .text("jobs"))]))
-        for job in Printing.parseJobs(reply).prefix(jobsPerTick) {
+        let jobs = Printing.parseJobs(reply).prefix(jobsPerTick)
+        for job in jobs {
             if let why = Printing.refusal(job, allowed: host.printers) {
                 note("openvmd: \(record.name): dropped job \(job.job): it \(why)")
                 FlowLog.shared.record(record.uuid, .refused, name: job.job, reason: "print: it \(why)")
@@ -126,6 +148,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
                 try take(job, record, guest)
             }
         }
+        return jobs.count
     }
 
     private func release(_ job: GuestPrintJob, _ guest: LiveGuest) throws {

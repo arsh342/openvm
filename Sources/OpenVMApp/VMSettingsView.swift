@@ -24,9 +24,11 @@ struct VMSettingsView: View {
             }
             Form {
                 resources
-                // These work through the guest agent: a guest installed from its own ISO has none, and can
-                // only share the clipboard, through macOS's own Spice agent.
-                if model.vm.bootMode.hasAgent {
+                // These work through the guest agent: a guest installed from its own ISO gets
+                // them once the tools are installed (`tools` is live this boot), and until
+                // then can only share the clipboard through macOS's own Spice agent.
+                if model.vm.bootMode == .linuxISO { linuxToolsSection }
+                if model.vm.bootMode.hasAgent || model.vm.tools {
                     timeZone
                     clipboardSection
                     sharedFolders
@@ -82,11 +84,31 @@ struct VMSettingsView: View {
         }
     }
 
+    private var linuxToolsSection: some View {
+        Section("openVM tools") {
+            Toggle("Attach the tools ISO at startup", isOn: $model.linuxTools)
+                .disabled(model.vm.state != .stopped)
+            Text(linuxToolsNote).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    private var linuxToolsNote: String {
+        if model.vm.tools {
+            return "Tools are installed in this guest and answering: clipboard, files, shared folders, "
+                + "drag-and-drop, printing and clock sync are live. Turning this off stops attaching "
+                + "the ISO at the next start; the installed tools stay in the guest."
+        }
+        return "Attaches openVM's tools ISO when the VM starts. Run install.sh from it inside the guest "
+            + "(sudo, once), then log out and back in: clipboard, files, shared folders, drag-and-drop, "
+            + "printing and clock sync come alive. Applied the next time the VM starts; stop the VM to change it."
+    }
+
     private var clipboardSection: some View {
-        Section(model.vm.bootMode.hasAgent ? "Clipboard, files and printing" : "Clipboard") {
+        Section(
+            model.vm.bootMode.hasAgent || model.vm.tools ? "Clipboard, files and printing" : "Clipboard") {
             Toggle("Share the clipboard with this VM", isOn: $model.clipboardSync)
             Text(clipboardNote).font(.callout).foregroundStyle(.secondary)
-            if model.vm.bootMode.hasAgent {
+            if model.vm.bootMode.hasAgent || model.vm.tools {
                 Toggle("Accept files this VM sends to the Mac", isOn: $model.outbox)
                 Text("Files arrive in Downloads/openVM/\(model.vm.name), marked as downloaded from the internet.")
                     .font(.callout).foregroundStyle(.secondary)
@@ -100,6 +122,14 @@ struct VMSettingsView: View {
     private var clipboardNote: String {
         guard model.vm.bootMode == .linuxISO else {
             return "Text only. Passwords copied from a password manager are never shared."
+        }
+        if model.vm.tools {
+            return "Text only. Passwords copied from a password manager are never shared."
+        }
+        if model.vm.linuxTools {
+            return "Install the tools from the attached ISO (install.sh in the guest, then log out and "
+                + "back in) and clipboard sharing through the tools takes over. Until then it stays off: "
+                + "the Spice sharing below is not attached while the tools ISO is."
         }
         return "This VM has no openVM tools, so it uses macOS's own clipboard sharing. It needs spice-vdagent "
             + "installed in the guest, which works on X11 desktops but not on most Wayland ones. Everything you "

@@ -17,7 +17,15 @@ static int safe_component(const uint8_t *value, size_t length, size_t max_length
     return 1;
 }
 
+/* The staging directory is opened once for the process and kept: its checks
+ * (owner, permissions) cannot change under the agent, and re-opening +
+ * mkdirat + fchmod per 64 KiB chunk was pure overhead. Callers close the dup
+ * this returns, exactly as before. */
+static int cached_directory = -1;
+
 static int open_share_directory(void) {
+    if (cached_directory >= 0)
+        return dup(cached_directory);
     int tmp = open(OPENVM_SHARE_PARENT, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (tmp < 0)
         return -1;
@@ -39,7 +47,34 @@ static int open_share_directory(void) {
         close(directory);
         return -1;
     }
-    return directory;
+    cached_directory = directory;
+    return dup(directory);
+}
+
+/* One in-flight write and one read at a time (the agent serves one connection
+ * serially): cache their fds across chunks, keyed by temp/final name with the
+ * tracked size, instead of open+fstat per chunk. Any mismatch or failure
+ * closes the cache and the next chunk reopens with the full checks. */
+static char write_temp_name[96];
+static int write_fd = -1;
+static uint64_t write_size = 0;
+static void close_write_cache(void) {
+    if (write_fd >= 0)
+        close(write_fd);
+    write_fd = -1;
+    write_temp_name[0] = '\0';
+    write_size = 0;
+}
+
+static char read_name[241];
+static int read_fd = -1;
+static uint64_t read_size = 0;
+static void close_read_cache(void) {
+    if (read_fd >= 0)
+        close(read_fd);
+    read_fd = -1;
+    read_name[0] = '\0';
+    read_size = 0;
 }
 
 static void file_response(int fd, uint64_t cid, const char *error, uint64_t offset,
@@ -111,6 +146,8 @@ static void handle_file(int fd, const uint8_t *body, const struct ovmc_pair *pai
         int written =
             snprintf(temporary, sizeof temporary, ".openvm-%.*s.part", (int)id_len, transfer_id);
         int failed = written < 0 || (size_t)written >= sizeof temporary;
+        if (!failed && write_fd >= 0 && strcmp(write_temp_name, temporary) == 0)
+            close_write_cache();
         if (!failed && unlinkat(directory, temporary, 0) < 0 && errno != ENOENT)
             failed = 1;
         close(directory);
@@ -158,18 +195,27 @@ static void handle_file(int fd, const uint8_t *body, const struct ovmc_pair *pai
             file_response(fd, cid, "file transfer id is too long", 0, NULL, 0, 0, 0);
             return;
         }
-        int flags = O_WRONLY | O_CLOEXEC | O_NOFOLLOW;
-        flags |= offset == 0 ? (O_CREAT | O_EXCL) : 0;
-        int file = openat(directory, temporary, flags, 0600);
-        struct stat info;
-        if (file < 0 || fstat(file, &info) < 0 || !S_ISREG(info.st_mode) ||
-            (uint64_t)info.st_size != offset) {
-            if (file >= 0)
-                close(file);
-            close(directory);
-            file_response(fd, cid, "file chunk offset does not match transfer state", 0, NULL, 0, 0,
-                          0);
-            return;
+        int file;
+        if (write_fd >= 0 && strcmp(write_temp_name, temporary) == 0 && write_size == offset) {
+            file = write_fd;  // continuing chunk: size already tracked chunk by chunk
+        } else {
+            close_write_cache();
+            int flags = O_WRONLY | O_CLOEXEC | O_NOFOLLOW;
+            flags |= offset == 0 ? (O_CREAT | O_EXCL) : 0;
+            file = openat(directory, temporary, flags, 0600);
+            struct stat info;
+            if (file < 0 || fstat(file, &info) < 0 || !S_ISREG(info.st_mode) ||
+                (uint64_t)info.st_size != offset) {
+                if (file >= 0)
+                    close(file);
+                close(directory);
+                file_response(fd, cid, "file chunk offset does not match transfer state", 0, NULL, 0, 0,
+                              0);
+                return;
+            }
+            write_fd = file;
+            memcpy(write_temp_name, temporary, sizeof write_temp_name);
+            write_size = offset;
         }
         size_t written = 0;
         while (written < data_len) {
@@ -180,13 +226,21 @@ static void handle_file(int fd, const uint8_t *body, const struct ovmc_pair *pai
                 break;
             written += (size_t)n;
         }
-        int failed = written != data_len || fsync(file) < 0;
-        if (!failed && eof)
-            failed = fchmod(file, 0644) < 0;
-        close(file);
-        if (!failed && eof)
-            failed =
-                renameat(directory, temporary, directory, filename) < 0 || fsync(directory) < 0;
+        /* Only the EOF chunk syncs: the .part file is invisible until the rename
+         * below, and that rename after one fdatasync commits every prior pwrite.
+         * Per-chunk fsync bought nothing but writeback stalls. */
+        int failed = written != data_len;
+        if (!failed) {
+            write_size = offset + written;
+            if (eof)
+                failed = fdatasync(file) < 0 || fchmod(file, 0644) < 0;
+        }
+        if (failed) {
+            close_write_cache();
+        } else if (eof) {
+            close_write_cache();
+            failed = renameat(directory, temporary, directory, filename) < 0 || fsync(directory) < 0;
+        }
         close(directory);
         if (failed) {
             file_response(fd, cid, "file chunk could not be committed", 0, NULL, 0, 0, 0);
@@ -203,28 +257,47 @@ static void handle_file(int fd, const uint8_t *body, const struct ovmc_pair *pai
         file_response(fd, cid, "file read length must be between 1 and 65536", 0, NULL, 0, 0, 0);
         return;
     }
-    int file = openat(directory, filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-    struct stat info;
-    if (file < 0 || fstat(file, &info) < 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-        (uint64_t)info.st_size > FILE_SIZE_MAX || offset > (uint64_t)info.st_size) {
-        if (file >= 0)
-            close(file);
-        close(directory);
-        file_response(fd, cid, "guest file is missing or not a regular staged file", 0, NULL, 0, 0,
-                      0);
-        return;
+    int file;
+    uint64_t file_size;
+    if (read_fd >= 0 && strcmp(read_name, filename) == 0) {
+        file = read_fd;
+        file_size = read_size;
+        if (offset > file_size) {
+            close_read_cache();
+            close(directory);
+            file_response(fd, cid, "guest file is missing or not a regular staged file", 0, NULL, 0, 0,
+                          0);
+            return;
+        }
+    } else {
+        close_read_cache();
+        file = openat(directory, filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        struct stat info;
+        if (file < 0 || fstat(file, &info) < 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+            (uint64_t)info.st_size > FILE_SIZE_MAX || offset > (uint64_t)info.st_size) {
+            if (file >= 0)
+                close(file);
+            close(directory);
+            file_response(fd, cid, "guest file is missing or not a regular staged file", 0, NULL, 0, 0,
+                          0);
+            return;
+        }
+        read_fd = file;
+        memcpy(read_name, filename, sizeof read_name);
+        read_size = (uint64_t)info.st_size;
+        file_size = read_size;
     }
     uint8_t chunk[FILE_CHUNK_MAX];
     ssize_t n;
     do {
         n = pread(file, chunk, (size_t)requested, (off_t)offset);
     } while (n < 0 && errno == EINTR);
-    close(file);
     close(directory);
     if (n < 0) {
+        close_read_cache();
         file_response(fd, cid, "could not read guest file chunk", 0, NULL, 0, 0, 0);
         return;
     }
     uint64_t next = offset + (uint64_t)n;
-    file_response(fd, cid, NULL, next, chunk, (size_t)n, next >= (uint64_t)info.st_size, 1);
+    file_response(fd, cid, NULL, next, chunk, (size_t)n, next >= file_size, 1);
 }

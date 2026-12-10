@@ -59,6 +59,13 @@ nonisolated final class LiveVMs: @unchecked Sendable {
         return g
     }
 
+    /// The guest's tools answered the post-boot probe (linux-iso only): agent flows are live now.
+    func markAgentPresent(_ id: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        vms[id]?.agentPresent = true
+    }
+
     /// The guest finished booting: channel operations may use it now.
     func markReady(_ id: String) {
         lock.lock()
@@ -83,13 +90,18 @@ nonisolated final class LiveVMs: @unchecked Sendable {
 
 struct LiveGuest {
     let vm: VZVirtualMachine
+    /// The VM record's uuid (pool key for the persistent guest channel).
+    nonisolated let uuid: String
     /// Tells one boot of a VM from the next, off the main actor.
     nonisolated let boot: UUID
     nonisolated var phase: GuestPhase = .booting
     /// The framework holds its delegate weakly, so this is what keeps it alive.
     nonisolated let delegate: GuestDelegate
-    /// False for a guest with no openVM agent: the channel then says so at once, instead of timing out.
-    nonisolated let hasAgent: Bool
+    /// Whether its openVM tools answered on the channel this boot. False for a guest with no
+    /// agent: the channel then says so at once, instead of timing out. A linux-iso guest starts
+    /// false and flips true when the post-boot probe finds the installed tools (`markAgentPresent`).
+    nonisolated var agentPresent: Bool
+    nonisolated var hasAgent: Bool { agentPresent }
 
     /// Wraps a machine and starts listening for its end. Main actor: the delegate is
     /// set on the machine's own queue.
@@ -99,8 +111,9 @@ struct LiveGuest {
         let delegate = GuestDelegate(uuid: uuid, boot: boot)
         vm.delegate = delegate
         self.vm = vm
+        self.uuid = uuid
         self.boot = boot
-        self.hasAgent = hasAgent
+        self.agentPresent = hasAgent
         self.delegate = delegate
     }
 }
@@ -198,14 +211,18 @@ enum GuestBoot {
         timezone: String? = nil, bootMode: BootMode, variableStorePath: String? = nil,
         shares: [VmShare] = [], installMediaPath: String? = nil,
         machineIdentifier: Data? = nil, sharesClipboard: Bool = false, microphone: Bool = false,
+        toolsISO: URL? = nil,
         publish: @MainActor (LiveGuest?) -> Void = { _ in }
     ) async throws -> LiveGuest {
         if bootMode == .linuxISO {
             guard #available(macOS 13.0, *) else { throw GuestBootError.failure("this needs macOS 13 or newer") }
+            // The framework Spice clipboard (unfiltered) never runs alongside the tools ISO:
+            // the agent owns the clipboard then, with the host policy applied.
             return try await GuestLinuxISO.boot(
                 cpus: cpus, memoryMB: memoryMB, consoleURL: consoleURL, diskURL: diskURL, vmUUID: vmUUID,
                 variableStorePath: variableStorePath, shares: shares, installMediaPath: installMediaPath,
-                machineIdentifier: machineIdentifier, sharesClipboard: sharesClipboard, microphone: microphone,
+                machineIdentifier: machineIdentifier, sharesClipboard: sharesClipboard && toolsISO == nil,
+                microphone: microphone, toolsISO: toolsISO,
                 publish: publish)
         }
         if bootMode == .windows {

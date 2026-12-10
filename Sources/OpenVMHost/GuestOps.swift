@@ -172,7 +172,7 @@ nonisolated func displayOp(_ r: VmRequest) throws -> Envelope {
         guard GuestDisplay.validScale(asked) else { return r.fail("display scale must be 1, 2 or 3") }
         scale = asked
     }
-    try setGuestDisplay(g, width: width, height: height, scale: scale)
+    try setGuestDisplay(g, width: width, height: height, scale: scale, frameworkOnly: record.mode == .linuxISO)
     displayModes.set(record.uuid, width: width, height: height, scale: scale)
     let shown = scale.map { " at \($0)x" } ?? ""
     return r.ok([("message", .text("display is \(width)x\(height)\(shown)"))])

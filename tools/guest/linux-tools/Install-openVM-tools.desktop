@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install openVM Tools
+Comment=Installs the openVM guest tools from this ISO (asks for your password once)
+Exec=pkexec /bin/sh ./install-openvm-tools
+Path=.
+Terminal=true
+Categories=System;

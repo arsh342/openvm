@@ -140,6 +140,12 @@ static void handle_display(SOCKET fd, const uint8_t *body, const struct ovmc_pai
         return;
     }
 #ifdef OPENVM_REAL_WIN32
+    /* Already holding exactly this mode: reply without respawning the helper
+     * and re-running a modeset (host resizes repeat the settled mode). */
+    if (g_displayW == width && g_displayH == height && (scale == 0 || scale == g_displayScale)) {
+        display_reply(fd, cid, NULL);
+        return;
+    }
     /* The display is the session's: the helper applies the mode there and
      * prints the mode Windows holds afterwards, which is what the host hears. */
     WCHAR mode[48];

@@ -14,6 +14,36 @@
 #define WIN_VIRTIOFS_LETTER 'Z'
 static WCHAR g_share_dir[WIN_PATH_MAX];
 
+#ifdef OPENVM_REAL_WIN32
+/* One in-flight write and one staged read at a time (the agent serves one
+ * connection serially): cache their handles across chunks instead of
+ * open+seek+size-check+flush per 64 KiB. The write handle flushes once at
+ * EOF (the rename commits); the read handle is dropped when a write commits
+ * over its name. */
+static HANDLE g_stage_write_file = INVALID_HANDLE_VALUE;
+static char g_stage_write_temp[128];
+static uint64_t g_stage_write_size = 0;
+static HANDLE g_stage_read_file = INVALID_HANDLE_VALUE;
+static char g_stage_read_name[256];
+static uint64_t g_stage_read_size = 0;
+static uint64_t g_stage_read_next = 0;
+static void stage_close_write(void) {
+    if (g_stage_write_file != INVALID_HANDLE_VALUE)
+        CloseHandle(g_stage_write_file);
+    g_stage_write_file = INVALID_HANDLE_VALUE;
+    g_stage_write_temp[0] = '\0';
+    g_stage_write_size = 0;
+}
+static void stage_close_read(void) {
+    if (g_stage_read_file != INVALID_HANDLE_VALUE)
+        CloseHandle(g_stage_read_file);
+    g_stage_read_file = INVALID_HANDLE_VALUE;
+    g_stage_read_name[0] = '\0';
+    g_stage_read_size = 0;
+    g_stage_read_next = 0;
+}
+#endif
+
 /* Names are already validated to [A-Za-z0-9._-] by safe_component, so they are
  * ASCII and widen byte for byte; no code page conversion is involved. */
 static int safe_component(const uint8_t *value, size_t length, size_t max_length, int transfer_id) {
@@ -153,25 +183,41 @@ static int stage_write(const char *name, const char *temp_name, uint64_t offset,
         !share_path(name, final_path, WIN_PATH_MAX))
         return 0;
 
-    /* offset 0 creates exclusively, so a stale partial file from a transfer
-     * that was never aborted cannot be silently appended to. */
-    DWORD disposition = offset == 0 ? CREATE_NEW : OPEN_EXISTING;
-    HANDLE f = CreateFileW(temp_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, disposition,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return 0;
-
-    LARGE_INTEGER size;
-    if (!GetFileSizeEx(f, &size) || (uint64_t)size.QuadPart != offset) {
-        CloseHandle(f);
-        return 0;
-    }
-    if (offset > 0) {
-        LARGE_INTEGER at;
-        at.QuadPart = (LONGLONG)offset;
-        if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN)) {
+    HANDLE f;
+    int cached = 0;
+    if (g_stage_write_file != INVALID_HANDLE_VALUE &&
+        strcmp(g_stage_write_temp, temp_name) == 0 && g_stage_write_size == offset) {
+        f = g_stage_write_file;  // continuing chunk: pointer and size track the transfer
+        cached = 1;
+    } else {
+        stage_close_write();
+        /* offset 0 creates exclusively, so a stale partial file from a transfer
+         * that was never aborted cannot be silently appended to. */
+        DWORD disposition = offset == 0 ? CREATE_NEW : OPEN_EXISTING;
+        f = CreateFileW(temp_path, GENERIC_WRITE, FILE_SHARE_READ, NULL, disposition,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT |
+                            FILE_FLAG_SEQUENTIAL_SCAN,
+                        NULL);
+        if (f == INVALID_HANDLE_VALUE)
+            return 0;
+        LARGE_INTEGER size;
+        if (!GetFileSizeEx(f, &size) || (uint64_t)size.QuadPart != offset) {
             CloseHandle(f);
             return 0;
+        }
+        if (offset > 0) {
+            LARGE_INTEGER at;
+            at.QuadPart = (LONGLONG)offset;
+            if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN)) {
+                CloseHandle(f);
+                return 0;
+            }
+        }
+        if (strlen(temp_name) < sizeof g_stage_write_temp) {
+            g_stage_write_file = f;
+            strcpy(g_stage_write_temp, temp_name);
+            g_stage_write_size = offset;
+            cached = 1;
         }
     }
     size_t written = 0;
@@ -183,12 +229,30 @@ static int stage_write(const char *name, const char *temp_name, uint64_t offset,
             break;
         written += (size_t)did;
     }
-    int failed = written != length || !FlushFileBuffers(f);
-    CloseHandle(f);
+    /* Flush once, at EOF: the file commits by rename below, and a crash
+     * mid-transfer leaves the uncommitted temp either way. Per-chunk
+     * FlushFileBuffers only forced a disk flush per 64 KiB. */
+    int failed = written != length;
+    if (!failed) {
+        if (cached)
+            g_stage_write_size = offset + written;
+        if (eof)
+            failed = !FlushFileBuffers(f);
+    }
+    if (cached) {
+        if (failed || eof)
+            stage_close_write();
+    } else {
+        CloseHandle(f);
+    }
     if (failed)
         return 0;
-    if (eof && !MoveFileExW(temp_path, final_path, MOVEFILE_REPLACE_EXISTING))
-        return 0;
+    if (eof) {
+        if (g_stage_read_file != INVALID_HANDLE_VALUE && strcmp(g_stage_read_name, name) == 0)
+            stage_close_read();  // an open reader would block the replace
+        if (!MoveFileExW(temp_path, final_path, MOVEFILE_REPLACE_EXISTING))
+            return 0;
+    }
     return 1;
 #else
     (void)name;
@@ -208,32 +272,69 @@ static int stage_read(const char *name, uint64_t offset, uint64_t requested, uin
     WCHAR path[WIN_PATH_MAX];
     if (!share_path(name, path, WIN_PATH_MAX))
         return 0;
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-    if (f == INVALID_HANDLE_VALUE)
-        return 0;
-    LARGE_INTEGER size;
-    if (!GetFileSizeEx(f, &size) || size.QuadPart < 0 || (uint64_t)size.QuadPart > FILE_SIZE_MAX ||
-        offset > (uint64_t)size.QuadPart) {
-        CloseHandle(f);
-        return 0;
-    }
-    if (offset > 0) {
-        LARGE_INTEGER at;
-        at.QuadPart = (LONGLONG)offset;
-        if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN)) {
+    HANDLE f;
+    uint64_t file_size;
+    int cached = 0;
+    if (g_stage_read_file != INVALID_HANDLE_VALUE && strcmp(g_stage_read_name, name) == 0) {
+        f = g_stage_read_file;
+        file_size = g_stage_read_size;
+        cached = 1;
+        if (offset > file_size) {
+            stage_close_read();
+            return 0;
+        }
+        if (offset != g_stage_read_next) {
+            LARGE_INTEGER at;
+            at.QuadPart = (LONGLONG)offset;
+            if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN)) {
+                stage_close_read();
+                return 0;
+            }
+        }
+    } else {
+        stage_close_read();
+        f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT |
+                            FILE_FLAG_SEQUENTIAL_SCAN,
+                        NULL);
+        if (f == INVALID_HANDLE_VALUE)
+            return 0;
+        LARGE_INTEGER size;
+        if (!GetFileSizeEx(f, &size) || size.QuadPart < 0 || (uint64_t)size.QuadPart > FILE_SIZE_MAX ||
+            offset > (uint64_t)size.QuadPart) {
             CloseHandle(f);
             return 0;
+        }
+        file_size = (uint64_t)size.QuadPart;
+        if (offset > 0) {
+            LARGE_INTEGER at;
+            at.QuadPart = (LONGLONG)offset;
+            if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN)) {
+                CloseHandle(f);
+                return 0;
+            }
+        }
+        if (strlen(name) < sizeof g_stage_read_name) {
+            g_stage_read_file = f;
+            strcpy(g_stage_read_name, name);
+            g_stage_read_size = file_size;
+            cached = 1;
         }
     }
     DWORD did = 0;
     if (!ReadFile(f, out, (DWORD)requested, &did, NULL)) {
-        CloseHandle(f);
+        if (cached)
+            stage_close_read();
+        else
+            CloseHandle(f);
         return 0;
     }
-    CloseHandle(f);
+    if (cached)
+        g_stage_read_next = offset + (uint64_t)did;
+    else
+        CloseHandle(f);
     *got = (size_t)did;
-    *eof = (offset + (uint64_t)did) >= (uint64_t)size.QuadPart;
+    *eof = (offset + (uint64_t)did) >= file_size;
     return 1;
 #else
     (void)name;
@@ -252,6 +353,8 @@ static int stage_abort(const char *temp_name) {
     WCHAR path[WIN_PATH_MAX];
     if (!share_path(temp_name, path, WIN_PATH_MAX))
         return 0;
+    if (g_stage_write_file != INVALID_HANDLE_VALUE && strcmp(g_stage_write_temp, temp_name) == 0)
+        stage_close_write();
     if (DeleteFileW(path))
         return 1;
     return GetLastError() == ERROR_FILE_NOT_FOUND;

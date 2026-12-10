@@ -162,24 +162,34 @@ static int read_child(HANDLE pipe, HANDLE process, uint8_t *out, size_t cap, siz
                       DWORD timeout_ms) {
     ULONGLONG deadline = GetTickCount64() + timeout_ms;
     *got = 0;
+    unsigned polls = 0;
     for (;;) {
         DWORD ready = 0;
         if (!PeekNamedPipe(pipe, NULL, 0, NULL, &ready, NULL))
             return 1; /* every writer closed: the child is done */
-        if (ready > 0 && *got < cap) {
-            DWORD want = (DWORD)(cap - *got), did = 0;
-            if (want > ready)
-                want = ready;
-            if (!ReadFile(pipe, out + *got, want, &did, NULL) || did == 0)
-                return 1;
-            *got += did;
+        if (ready > 0) {
+            if (*got < cap) {
+                DWORD want = (DWORD)(cap - *got), did = 0;
+                if (want > ready)
+                    want = ready;
+                if (!ReadFile(pipe, out + *got, want, &did, NULL) || did == 0)
+                    return 1;
+                *got += did;
+            } else {
+                /* Capture full: keep draining (discarding) — a child blocked on a
+                 * full pipe otherwise sleeps to the deadline and is killed. */
+                uint8_t scratch[256];
+                DWORD want = ready < (DWORD)sizeof scratch ? ready : (DWORD)sizeof scratch, did = 0;
+                if (!ReadFile(pipe, scratch, want, &did, NULL) || did == 0)
+                    return 1;
+            }
             continue;
         }
         if (GetTickCount64() >= deadline) {
             TerminateProcess(process, 1);
             return 0;
         }
-        Sleep(20);
+        Sleep(polls++ < 25 ? 20 : 50);
     }
 }
 

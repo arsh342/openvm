@@ -116,6 +116,7 @@ static int run_agent(void) {
         agent_log("listening on vsock port %u (AF %d)", OVMC_VSOCK_PORT, af);
         failures = 0;
         unsigned accept_errors = 0;
+        unsigned idle_polls = 0;
         while (!g_stop) {
             SOCKET c = accept(s, NULL, NULL);
             if (c == INVALID_SOCKET) {
@@ -123,7 +124,11 @@ static int run_agent(void) {
                 if (g_stop)
                     break;
                 if (err == WSAEWOULDBLOCK) {
-                    Sleep(ACCEPT_POLL_MS);
+                    /* Poll fast just after a connection (the host bursts exchanges),
+                     * then back off: 20/s forever kept the vCPU out of deep idle.
+                     * First-connect latency after long idle grows by ≤200 ms. */
+                    Sleep(idle_polls < 20 ? ACCEPT_POLL_MS : 250);
+                    idle_polls++;
                     continue;
                 }
                 agent_log("accept failed: WSA error %d", err);
@@ -136,6 +141,7 @@ static int run_agent(void) {
             InterlockedIncrement(&g_accepted);
 #endif
             accept_errors = 0;
+            idle_polls = 0;
             serve_connection(c);
             closesocket(c);
         }

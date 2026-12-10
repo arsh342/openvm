@@ -161,8 +161,14 @@ static void ovmc_whdr(struct ovmc_out *w, uint8_t major, uint64_t val) {
 
 static void ovmc_wtextn(struct ovmc_out *w, const uint8_t *s, size_t n) {
     ovmc_whdr(w, 3, n);
-    for (size_t i = 0; i < n; i++)
-        ovmc_w8(w, s[i]);
+    if (!w->ok)
+        return;
+    if (w->n + n > sizeof w->b) {
+        w->ok = 0;
+        return;
+    }
+    ovmc_memcpy(w->b + w->n, s, n);
+    w->n += n;
 }
 
 static void ovmc_wtext(struct ovmc_out *w, const char *s) {
@@ -178,8 +184,14 @@ static void ovmc_wbool(struct ovmc_out *w, int b) {
 
 static void ovmc_wbytes(struct ovmc_out *w, const uint8_t *b, size_t n) {
     ovmc_whdr(w, 2, n);
-    for (size_t i = 0; i < n; i++)
-        ovmc_w8(w, b[i]);
+    if (!w->ok)
+        return;
+    if (w->n + n > sizeof w->b) {
+        w->ok = 0;
+        return;
+    }
+    ovmc_memcpy(w->b + w->n, b, n);
+    w->n += n;
 }
 
 /* ---------- reader cursor ----------------------------------------------- */

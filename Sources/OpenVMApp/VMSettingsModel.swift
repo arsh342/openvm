@@ -25,6 +25,8 @@ final class VMSettingsModel: ObservableObject {
     @Published var outbox: Bool
     /// Whether the guest prints to the Mac's printers.
     @Published var printing: Bool
+    /// Whether a linux-iso VM boots with the openVM tools ISO attached (stopped VMs only).
+    @Published var linuxTools: Bool
     /// Whether the guest gets the Mac's microphone when the app starts it. Kept in the app, not on the host.
     @Published var microphone: Bool
     @Published private(set) var vm: VmSummary
@@ -52,6 +54,7 @@ final class VMSettingsModel: ObservableObject {
         self.clipboardSync = vm.clipboardSync
         self.outbox = vm.outbox
         self.printing = vm.printing
+        self.linuxTools = vm.linuxTools
     }
 
     /// What turning on Windows sound costs. Shown, and agreed to, before it is sent.
@@ -85,11 +88,16 @@ final class VMSettingsModel: ObservableObject {
             activity = []
             return
         }
-        activity = rows.compactMap(FlowLogLine.init(row:)).reversed()
+        // Clipboard crossings stay in the log (openvmctl activity shows them); Settings
+        // lists everything except them — they arrive on every focus switch.
+        activity = rows.compactMap(FlowLogLine.init(row:)).filter { !$0.isClipboard }.reversed()
     }
 
     /// The host's list changed (the VM started, stopped, was paused).
-    func update(_ vm: VmSummary) { self.vm = vm }
+    func update(_ vm: VmSummary) {
+        guard vm != self.vm else { return }  // no republish (and no view invalidation) when nothing changed
+        self.vm = vm
+    }
 
     // MARK: what is allowed
 
@@ -132,6 +140,7 @@ final class VMSettingsModel: ObservableObject {
         if canEditResources {
             if cpus != vm.cpus { out.append(("cpus", .uint(UInt64(cpus)))) }
             if memoryMB != vm.memoryMB { out.append(("memoryMB", .uint(UInt64(memoryMB)))) }
+            if linuxTools != vm.linuxTools { out.append(("linux-tools", .bool(linuxTools))) }
         }
         if !timezone.isEmpty, timezone != (vm.timezone ?? "") { out.append(("tz", .text(timezone))) }
         if clipboardSync != vm.clipboardSync { out.append(("clipboard-sync", .bool(clipboardSync))) }

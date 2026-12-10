@@ -16,7 +16,7 @@ enum GuestLinuxISO {
     static func configuration(
         diskURL: URL, iso: URL?, variableStoreURL: URL, consoleURL: URL, cpus: Int, memoryMB: Int,
         machineIdentifier: Data?, directorySharing: VZDirectorySharingDeviceConfiguration,
-        sharesClipboard: Bool = false, microphone: Bool = false
+        sharesClipboard: Bool = false, microphone: Bool = false, toolsISO: URL? = nil
     ) throws -> VZVirtualMachineConfiguration {
         let platform = VZGenericPlatformConfiguration()
         if let machineIdentifier, let id = VZGenericMachineIdentifier(dataRepresentation: machineIdentifier) {
@@ -59,6 +59,13 @@ enum GuestLinuxISO {
             let attachment = try VZDiskImageStorageDeviceAttachment(url: iso, readOnly: true)
             config.storageDevices.append(VZUSBMassStorageDeviceConfiguration(attachment: attachment))
         }
+        // The openVM tools ISO, beside the installer: the person runs install.sh from it
+        // in the guest once; after that the agent answers on vsock 52 (see the probe in
+        // VmPowerOps). Like the installer it is the person's to eject (linux-tools off).
+        if let toolsISO {
+            let attachment = try VZDiskImageStorageDeviceAttachment(url: toolsISO, readOnly: true)
+            config.storageDevices.append(VZUSBMassStorageDeviceConfiguration(attachment: attachment))
+        }
         return config
     }
 
@@ -83,7 +90,7 @@ enum GuestLinuxISO {
     static func boot(
         cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String, variableStorePath: String?,
         shares: [VmShare], installMediaPath: String?, machineIdentifier: Data?, sharesClipboard: Bool,
-        microphone: Bool = false, publish: @MainActor (LiveGuest?) -> Void
+        microphone: Bool = false, toolsISO: URL? = nil, publish: @MainActor (LiveGuest?) -> Void
     ) async throws -> LiveGuest {
         guard let diskURL else { throw GuestBootError.failure("this VM has no disk") }
         var iso: URL?
@@ -107,7 +114,7 @@ enum GuestLinuxISO {
             directorySharing: SharedFolders.device(
                 for: shares, drops: try dropRoot(vmUUID, create: true),
                 outbox: try outboxRoot(vmUUID, create: true)),
-            sharesClipboard: sharesClipboard, microphone: microphone)
+            sharesClipboard: sharesClipboard, microphone: microphone, toolsISO: toolsISO)
         try config.validate()
         let vm = VZVirtualMachine(configuration: config)
         let guest = LiveGuest(vm: vm, uuid: vmUUID, hasAgent: false)

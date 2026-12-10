@@ -46,4 +46,14 @@ nonisolated enum GuestPayload {
     }
 
     static var overlay: URL? { overlay(in: root) }
+
+    /// The Linux guest-tools ISO, only if the payload really has it.
+    static func linuxToolsISO(in root: URL?) -> URL? {
+        guard let file = root?.appendingPathComponent("linux/tools.iso"),
+            FileManager.default.fileExists(atPath: file.path)
+        else { return nil }
+        return file
+    }
+
+    static var linuxToolsISO: URL? { linuxToolsISO(in: root) }
 }

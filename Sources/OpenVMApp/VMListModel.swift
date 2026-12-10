@@ -19,6 +19,8 @@ final class VMListModel: ObservableObject {
     private let interval: Duration
     private let devices: DevicePreferences
     private var polling: Task<Void, Never>?
+    /// Consecutive refresh failures; backs the poll off (the host may be gone for a while).
+    private var failures = 0
 
     init(transport: any HostTransport, interval: Duration = .seconds(1), devices: DevicePreferences = DevicePreferences()) {
         self.transport = transport
@@ -26,17 +28,33 @@ final class VMListModel: ObservableObject {
         self.devices = devices
     }
 
-    /// Starts the 1 Hz refresh. It talks only to the local socket and the registry,
-    /// never to a guest, so an idle guest costs nothing.
+    /// Starts the refresh loop. It polls at `interval` only while something is in flight
+    /// (a VM busy, a download running) or after failures (backing off to 30 s); otherwise
+    /// it polls 10x slower, so an idle app does not wake the host — or itself — every
+    /// second forever. It talks only to the local socket and the registry, never to a guest.
     func begin() {
         guard polling == nil else { return }
         polling = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                guard let interval = self?.interval else { return }
-                try? await Task.sleep(for: interval)
+                guard let delay = self?.pollDelay else { return }
+                try? await Task.sleep(for: delay)
             }
         }
+    }
+
+    private var pollDelay: Duration {
+        let parts = interval.components
+        let base = parts.seconds * 1_000_000_000 + parts.attoseconds / 1_000_000_000
+        let multiplier: Int64
+        if failures > 0 {
+            multiplier = Int64(1 << min(failures, 4))  // 2s, 4s, 8s, 16s of the base interval
+        } else if vms.contains(where: { $0.activity != nil }) || !downloading.isEmpty {
+            multiplier = 1
+        } else {
+            multiplier = 10
+        }
+        return .nanoseconds(min(base * multiplier, 30_000_000_000))
     }
 
     func end() {
@@ -49,9 +67,12 @@ final class VMListModel: ObservableObject {
             let fresh = try await transport.listVMs()
             if fresh != vms { vms = fresh }  // no republish when nothing changed
             if hostProblem != nil { hostProblem = nil }
+            failures = 0
             await refreshInstallers()
         } catch {
-            hostProblem = "openVM's host is not reachable: \(error)"
+            failures += 1
+            let problem = "openVM's host is not reachable: \(error)"
+            if hostProblem != problem { hostProblem = problem }  // no republish per failed tick
         }
     }
 

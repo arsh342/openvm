@@ -7,6 +7,7 @@
 #   <out-dir>/linux/openvm.apkovl.tar.gz   the overlay the helper VM boots with (its job script)
 #   <out-dir>/linux/fetch-linux.sh         fetches the helper VM's pinned Alpine kernel, initramfs and modloop
 #   <out-dir>/linux/openvm-zboot           unpacks the kernel; prebuilt, so the Mac needs no cc
+#   <out-dir>/linux/tools.iso              the Linux guest-tools ISO (agent + installer), needs zig
 #
 #   <out-dir>/windows/mk-windows-media.sh  builds Windows install media from the user's ISO
 #   <out-dir>/windows/wim-job.sh           the wimlib steps of that, run on the Mac or in a helper VM
@@ -36,6 +37,15 @@ mv "$stage/openvm.apkovl.tar.gz" "$OUT/linux/openvm.apkovl.tar.gz"
 cc -O2 -o "$OUT/linux/openvm-zboot" tools/guest/openvm-zboot.c -lz
 cp tools/build/fetch-linux.sh "$OUT/linux/fetch-linux.sh"
 chmod 755 "$OUT/linux/openvm-zboot" "$OUT/linux/fetch-linux.sh"
+
+# --- Linux guest tools ------------------------------------------------------------------------
+# tools.iso needs zig for the static agent binary; left out, with a note, where it is missing.
+if command -v zig >/dev/null 2>&1; then
+    OPENVM_AGENT_CFLAGS=-s sh tools/build/build-linux-agent.sh "$stage/linux-agent" >/dev/null
+    sh tools/build/mk-linux-tools-iso.sh "$OUT/linux/tools.iso" "$stage/linux-agent/openvm-tools" >/dev/null
+else
+    echo "mk-payload: no zig here, so the Linux guest tools ISO (tools.iso) is left out" >&2
+fi
 
 # --- Windows ---------------------------------------------------------------------------------
 uefi_headers=${UEFI_INCLUDE:-$HOME/openvm-support/uefi/MdePkg/Include}
