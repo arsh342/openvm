@@ -139,6 +139,7 @@ nonisolated final class HostTasks: @unchecked Sendable {
                 environment["OPENVM_WIN_PASSWORD"] = WindowsAccount.templateValue(password)
             }
             if inputs.arguments["autologon"] == "no" { environment["OPENVM_WIN_AUTOLOGON"] = "0" }
+            if inputs.arguments["display-fixed"] == "yes" { environment["OPENVM_VIOGPU_FIXED"] = "1" }
             if let wimlib = inputs.wimlib {
                 environment["OPENVM_WIMLIB"] = wimlib  // the Mac's own copy is faster, so it is preferred
             } else if let helper = inputs.helper {
@@ -346,7 +347,7 @@ nonisolated func taskStartOp(_ r: VmRequest) throws -> Envelope {
         }
     }
     var arguments: [String: String] = [:]
-    for key in ["iso", "name", "user", "password", "autologon"] {
+    for key in ["iso", "name", "user", "password", "autologon", "display-fixed"] {
         if case .text(let value)? = r.arg(key) { arguments[key] = value }
     }
     let wimlib = findExecutable(

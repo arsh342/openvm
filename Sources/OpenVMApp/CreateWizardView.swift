@@ -243,6 +243,13 @@ struct CreateWizardView: View {
                 Text("This is an administrator account inside the guest. It is separate from your Mac's.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            Section("Display driver") {
+                Toggle("Use the fixed display driver", isOn: $model.fixedDisplayDriver)
+                Text(
+                    "Today's driver from Microsoft's virtio-win draws a scrambled picture at sizes other than the one Windows starts at. This fixed build (from the pending upstream fix) draws correctly at the window's Retina size. It is test-signed, so the guest runs in Test Mode like it does for sound, and it takes effect after the first restart following install."
+                )
+                .font(.callout).foregroundStyle(.secondary)
+            }
             Section("Signing in") {
                 Toggle("Sign in automatically when Windows starts", isOn: $model.autoLogon)
                 Text(

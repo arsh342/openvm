@@ -277,6 +277,31 @@ if [ -s "$SOUND_ZIP" ] && [ "$(shasum -a 256 "$SOUND_ZIP" | awk '{print $1}')" =
 else
     echo "mk-windows-media: WARNING no pinned sound driver, so this media cannot turn Windows sound on" >&2
 fi
+# Fixed display driver (opt-in, OPENVM_VIOGPU_FIXED=1): a test-signed build of
+# virtio-win PR #1717, which unscrambles mode changes on Apple's Virtualization
+# framework (issue #1720). Downloaded pinned at media time like the sound
+# driver (GPL — never shipped in the app). display-fix.ps1, run from
+# SetupComplete, trusts its certificate, turns Test Mode on and replaces
+# viogpudo.sys; the fixed driver loads at the next boot. Without a verified
+# download the stock driver stays.
+DISPLAY_FIX_STAGED=0
+if [ "${OPENVM_VIOGPU_FIXED:-0}" = 1 ]; then
+    DISPLAY_FIX_ZIP="${OPENVM_VIOGPU_FIXED_ZIP:-$CACHE/viogpudo-fixed/viogpudo-pr1717.zip}"
+    DISPLAY_FIX_URL="https://github.com/arsh342/openvm/releases/download/display-driver-pr1717-v1/viogpudo-pr1717.zip"
+    DISPLAY_FIX_SHA256="3ca5d2fff9b309c8bf93b8c3ccc618a2ed831e639350472f036fdc850cb3c84e"
+    mkdir -p "$(dirname "$DISPLAY_FIX_ZIP")"
+    if [ ! -s "$DISPLAY_FIX_ZIP" ] && curl -fL --retry 2 -o "$DISPLAY_FIX_ZIP.tmp" "$DISPLAY_FIX_URL"; then
+        mv "$DISPLAY_FIX_ZIP.tmp" "$DISPLAY_FIX_ZIP"
+    fi
+    if [ -s "$DISPLAY_FIX_ZIP" ] && [ "$(shasum -a 256 "$DISPLAY_FIX_ZIP" | awk '{print $1}')" = "$DISPLAY_FIX_SHA256" ]; then
+        mkdir -p "$pe/payload/display-fix"
+        unzip -q -j -o "$DISPLAY_FIX_ZIP" 'viogpudo.sys' 'VirtIOTestCert.cer' -d "$pe/payload/display-fix"
+        cp "$SCRIPTS/display-fix.ps1" "$pe/payload/display-fix/display-fix.ps1"
+        DISPLAY_FIX_STAGED=1
+    else
+        echo "mk-windows-media: WARNING no pinned fixed display driver, so this media keeps the stock (scrambling) viogpudo" >&2
+    fi
+fi
 cp "$EFI_DIR/openvm-efi.efi" "$pe/efi/BOOTAA64.EFI"
 cp "$EFI_DIR/openvm-framebuffer.efi" "$pe/efi/OPENVM-FB.EFI"
 # cmd wants CRLF; labels and goto misbehave on bare LF.
@@ -285,6 +310,9 @@ sed 's/$/\r/' "$SCRIPTS/install.cmd" > "$pe/install.cmd"
 WIN_USER=${OPENVM_WIN_USER:-openvm}
 WIN_PASSWORD=${OPENVM_WIN_PASSWORD:-openvm}
 LC_ALL=C sed -e "s|@USER@|$WIN_USER|g" -e 's/$/\r/' "$SCRIPTS/SetupComplete.cmd" > "$pe/SetupComplete.cmd"
+if [ "$DISPLAY_FIX_STAGED" = 1 ]; then
+    printf 'powershell -NoProfile -ExecutionPolicy Bypass -File C:\\openvm\\display-fix\\display-fix.ps1 >> %%LOG%% 2>&1\r\n' >> "$pe/SetupComplete.cmd"
+fi
 # --- the wimlib steps ---------------------------------------------------------
 # Reading install.wim for the edition and language, and adding the payload to boot.wim, are done by
 # one script (wim-job.sh) that needs wimlib: run here if the Mac has it, otherwise in a helper VM

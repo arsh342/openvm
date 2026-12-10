@@ -280,13 +280,30 @@ extension HostTasksTests {
 
     private func mediaPlan(
         _ f: Fixture, name: String = "win", iso: String? = nil, wimlib: String? = "/opt/homebrew/bin/wimlib-imagex",
-        helper: String? = nil, helperReady: Bool = false
+        helper: String? = nil, helperReady: Bool = false, displayFixed: Bool = false
     ) -> Result<TaskPlan, TaskError> {
-        HostTasks.plan(
+        var arguments: [String: String] = ["iso": iso ?? f.iso.path, "name": name]
+        if displayFixed { arguments["display-fixed"] = "yes" }
+        return HostTasks.plan(
             kind: "windows-media", payload: f.payload, support: nil,
             inputs: TaskInputs(
-                arguments: ["iso": iso ?? f.iso.path, "name": name], home: f.home, wimlib: wimlib, helper: helper,
+                arguments: arguments, home: f.home, wimlib: wimlib, helper: helper,
                 helperReady: helperReady))
+    }
+
+    @Test func aFixedDisplayDriverReachesTheMediaScript() throws {
+        let f = try fixture()
+        defer { f.cleanup() }
+        guard case .success(let plan) = mediaPlan(f, displayFixed: true) else {
+            Issue.record("expected a plan")
+            return
+        }
+        #expect(plan.environment["OPENVM_VIOGPU_FIXED"] == "1")
+        guard case .success(let stock) = mediaPlan(f) else {
+            Issue.record("expected a plan")
+            return
+        }
+        #expect(stock.environment["OPENVM_VIOGPU_FIXED"] == nil)
     }
 
     @Test func windowsMediaIsAFixedCommand() throws {

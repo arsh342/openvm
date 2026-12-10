@@ -75,6 +75,9 @@ final class CreateWizardModel: ObservableObject {
     @Published var accountPassword = ""
     @Published var accountConfirm = ""
     @Published var autoLogon = true
+    /// Build Windows media with the fixed (PR #1717, test-signed) display driver instead of
+    /// the stock one that scrambles mode changes on this framework. Needs Test Mode in the guest.
+    @Published var fixedDisplayDriver = false
     @Published private(set) var isoPath: String?
     @Published private(set) var iso: ISOState = .none
     /// The ISO's boot files could not be read, so it may or may not start. It is still offered.
@@ -567,6 +570,7 @@ final class CreateWizardModel: ObservableObject {
                 ("kind", .text("windows-media")), ("iso", .text(isoPath)), ("name", .text(name)),
                 ("user", .text(accountName)), ("password", .text(accountPassword)),
                 ("autologon", .text(autoLogon ? "yes" : "no")),
+                ("display-fixed", .text(fixedDisplayDriver ? "yes" : "no")),
             ])
         // The media has it now. Nothing else in the app needs the password.
         accountPassword = ""

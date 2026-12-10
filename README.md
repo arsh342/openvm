@@ -284,7 +284,9 @@ Run `openvmctl` with no arguments to see every command.
   window's full size, Retina included. With the display driver in today's virtio-win
   release (`viogpudo` 0.1.302), every size but the one Windows started at draws scrambled.
   The fault is reported upstream with fixes under review; until a signed release carries
-  one, a guest needs a driver built with a fix. See [docs/gui-notes.md](docs/gui-notes.md).
+  one, a guest needs a driver built with a fix. The creation wizard offers that fixed
+  build (from the pending upstream fix, test-signed — it turns on Test Mode, like the
+  optional sound driver) as an opt-in. See [docs/gui-notes.md](docs/gui-notes.md).
 - **Guests always use natural scrolling.** The VM's pointer scrolls the way your fingers
   move, ignoring your Mac's scroll direction setting, and the app cannot change that. So
   openVM's Windows tools set natural scrolling in the guest, matching the Mac's default,
