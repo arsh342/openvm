@@ -80,6 +80,9 @@ Desktop session: GNOME on Wayland (`ubuntu_bootstra` installer, XWayland present
   Apple's virtio-fs daemon accepts no remapping options (manual mount + agent
   journal, 2026-12-10). The agent mounts plainly; making a normal 0755 Mac folder
   writable in the guest would need a VZ-side option that does not exist.
+  (Tried once, broke mounting entirely, reverted same day; after installer
+  upgrade + resume-remount the 0777 share writes again — `wtest` verified on
+  the Mac — so shares are restored with plain mounts.)
 
 ## Drag-in, clock, printing — work
 
