@@ -221,6 +221,7 @@ static void agent_log(const char *fmt, ...);
 #include "windows/helper-drop.c"
 #include "windows/helper-send.c"
 #include "windows/helper-display.c"
+#include "windows/helper-serve.c"
 #endif
 
 int main(int argc, char **argv) {
@@ -254,6 +255,8 @@ int main(int argc, char **argv) {
         return helper_clipboard_read();
     if (argc == 2 && ovmc_strcmp(argv[1], "--clipboard-write") == 0)
         return helper_clipboard_write();
+    if (argc == 2 && ovmc_strcmp(argv[1], "--serve") == 0)
+        return helper_serve();
 
     log_init();
     if (argc == 2 && ovmc_strcmp(argv[1], "--console") == 0) {

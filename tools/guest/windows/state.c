@@ -309,8 +309,8 @@ static void child_write_all(struct session_child *child, const uint8_t *in, size
     child->in_w = NULL;
 }
 
-static int run_in_user_session(const WCHAR *mode, const uint8_t *in, size_t in_len, uint8_t *out,
-                               size_t cap, size_t *out_len) {
+static int run_in_user_session_once(const WCHAR *mode, const uint8_t *in, size_t in_len,
+                                    uint8_t *out, size_t cap, size_t *out_len) {
     struct session_child child;
     *out_len = 0;
     if (!start_in_user_session(mode, &child))
@@ -342,6 +342,178 @@ static int run_in_user_session(const WCHAR *mode, const uint8_t *in, size_t in_l
         return 0;
     }
     return 1;
+}
+
+/* ---------- persistent session helper --------------------------------------
+ * One `--serve` helper process in the console user's session (see
+ * helper-serve.c), reused across ops instead of a CreateProcessAsUser per
+ * request. The lock serializes transactions (the display restore thread goes
+ * through here too). Any transport failure — no session to spawn into, a dead
+ * or wedged helper, a malformed reply — falls back to the one-shot runner
+ * above, so behavior is never worse than before this existed; an op that the
+ * helper ran and reported as failed is NOT retried. */
+static SRWLOCK g_serve_lock = SRWLOCK_INIT;
+static struct {
+    struct session_child child;
+    DWORD session;
+} g_serve;
+
+static void svc_kill(void) {
+    if (g_serve.child.process != NULL) {
+        if (WaitForSingleObject(g_serve.child.process, 0) != WAIT_OBJECT_0)
+            TerminateProcess(g_serve.child.process, 1);
+        CloseHandle(g_serve.child.thread);
+        CloseHandle(g_serve.child.process);
+    }
+    if (g_serve.child.in_w != NULL)
+        CloseHandle(g_serve.child.in_w);
+    if (g_serve.child.out_r != NULL)
+        CloseHandle(g_serve.child.out_r);
+    ovmc_memset_zero(&g_serve.child, sizeof g_serve.child);
+    g_serve.session = 0;
+}
+
+static int svc_ensure(void) {
+    DWORD session = WTSGetActiveConsoleSessionId();
+    if (g_serve.child.process != NULL && session == g_serve.session &&
+        WaitForSingleObject(g_serve.child.process, 0) != WAIT_OBJECT_0)
+        return 1;
+    svc_kill();
+    if (session == 0xFFFFFFFFu)
+        return 0;
+    struct session_child child;
+    ovmc_memset_zero(&child, sizeof child);
+    if (!start_in_user_session(L"--serve", &child))
+        return 0;
+    g_serve.child = child;
+    g_serve.session = session;
+    return 1;
+}
+
+static int svc_write_all(HANDLE pipe, const uint8_t *buf, size_t n) {
+    size_t sent = 0;
+    while (sent < n) {
+        DWORD did = 0;
+        if (!WriteFile(pipe, buf + sent, (DWORD)(n - sent), &did, NULL) || did == 0)
+            return 0;
+        sent += did;
+    }
+    return 1;
+}
+
+static uint32_t svc_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+static void svc_put32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+/* Reads exactly n bytes from the reply pipe, polling against a deadline (and
+ * the helper's exit) like read_child does for one-shot helpers. */
+static int svc_read_poll(HANDLE pipe, HANDLE process, uint8_t *buf, size_t n, DWORD timeout_ms) {
+    ULONGLONG deadline = GetTickCount64() + timeout_ms;
+    size_t got = 0;
+    while (got < n) {
+        DWORD ready = 0;
+        if (!PeekNamedPipe(pipe, NULL, 0, NULL, &ready, NULL))
+            return 0;
+        if (ready > 0) {
+            DWORD did = 0;
+            DWORD want = ready < (DWORD)(n - got) ? ready : (DWORD)(n - got);
+            if (!ReadFile(pipe, buf + got, want, &did, NULL) || did == 0)
+                return 0;
+            got += did;
+            continue;
+        }
+        if (GetTickCount64() >= deadline)
+            return 0;
+        if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) {
+            DWORD again = 0;
+            if (PeekNamedPipe(pipe, NULL, 0, NULL, &again, NULL) && again > 0)
+                continue;
+            return 0; /* helper exited with nothing (more) coming */
+        }
+        Sleep(5);
+    }
+    return 1;
+}
+
+/* One framed transaction. Returns 1 when the op ran and succeeded, 0 when it
+ * ran and failed (reason in g_helper_error, as the one-shot runner reports),
+ * and -1 when the persistent path itself failed before any reply. Caller
+ * holds g_serve_lock. */
+static int run_in_user_session_serve(const WCHAR *mode, const uint8_t *in, size_t in_len,
+                                     uint8_t *out, size_t cap, size_t *out_len) {
+    char mode_n[256];
+    size_t mlen = 0;
+    for (const WCHAR *p = mode; *p; p++) {
+        if (*p > 127 || mlen + 1 >= sizeof mode_n)
+            return -1;
+        mode_n[mlen++] = (char)*p;
+    }
+    if (in_len > (1u << 20) || !svc_ensure())
+        return -1;
+    uint8_t hdr[8];
+    svc_put32(hdr, (uint32_t)mlen);
+    svc_put32(hdr + 4, (uint32_t)in_len);
+    struct session_child *child = &g_serve.child;
+    if (!svc_write_all(child->in_w, hdr, sizeof hdr) ||
+        !svc_write_all(child->in_w, (const uint8_t *)mode_n, mlen) ||
+        (in_len > 0 && !svc_write_all(child->in_w, in, in_len))) {
+        agent_log("persistent session helper write failed; falling back to one-shot");
+        svc_kill();
+        return -1;
+    }
+    uint8_t len_bytes[4];
+    if (!svc_read_poll(child->out_r, child->process, len_bytes, sizeof len_bytes, 15000)) {
+        agent_log("persistent session helper gave no reply; falling back to one-shot");
+        svc_kill();
+        return -1;
+    }
+    uint32_t body_len = svc_le32(len_bytes);
+    if (body_len < 1 || body_len > (1u << 20) + 1) {
+        agent_log("persistent session helper sent a bad reply length; falling back to one-shot");
+        svc_kill();
+        return -1;
+    }
+    uint8_t *body = malloc(body_len);
+    if (body == NULL ||
+        !svc_read_poll(child->out_r, child->process, body, body_len, 15000)) {
+        free(body);
+        agent_log("persistent session helper reply failed; falling back to one-shot");
+        svc_kill();
+        return -1;
+    }
+    int ok = body[0] == 0;
+    size_t payload = body_len - 1;
+    size_t copied = payload < cap ? payload : cap;
+    ovmc_memcpy(out, body + 1, copied);
+    *out_len = copied;
+    if (!ok) {
+        static char reason[160];
+        size_t k = copied < sizeof reason - 1 ? copied : sizeof reason - 1;
+        ovmc_memcpy(reason, body + 1, k);
+        reason[k] = 0;
+        g_helper_error = k ? reason : "the user-session helper failed";
+    }
+    free(body);
+    return ok;
+}
+
+static int run_in_user_session(const WCHAR *mode, const uint8_t *in, size_t in_len, uint8_t *out,
+                               size_t cap, size_t *out_len) {
+    *out_len = 0;
+    AcquireSRWLockExclusive(&g_serve_lock);
+    int rc = run_in_user_session_serve(mode, in, in_len, out, cap, out_len);
+    ReleaseSRWLockExclusive(&g_serve_lock);
+    if (rc >= 0)
+        return rc;
+    return run_in_user_session_once(mode, in, in_len, out, cap, out_len);
 }
 #endif
 
