@@ -213,6 +213,18 @@ struct VMInstallToolsTests {
         #expect(model.lastError?.contains("Double-click") == true)
     }
 
+    @Test func webcamStartAndStopReachTheHostByOp() async {
+        let host = FakeTransport()
+        let model = VMListModel(transport: host)
+        let vm = FakeTransport.summary(state: "running", bootMode: "linux-iso", tools: true)
+        await model.setWebcam(vm, true)
+        #expect(host.arg("camera", "op") == .text("start"))
+        #expect(host.arg("camera", "id") == .text("uuid-w"))
+        #expect(model.lastError == nil)
+        await model.setWebcam(vm, false)
+        #expect(host.values("camera", "op") == [.text("start"), .text("stop")])
+    }
+
     @Test func enablingWhileRunningAsksForARestart() async {
         let host = FakeTransport()
         let model = VMListModel(transport: host)

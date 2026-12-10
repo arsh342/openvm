@@ -33,6 +33,7 @@ nonisolated func vmRow(_ rec: VmRecord) -> [(key: String, value: CBOR)] {
     row.append(("printing", .bool(rec.printsJobs)))
     if rec.mode == .linuxISO { row.append(("linuxTools", .bool(rec.installsTools))) }
     if liveVMs.peek(rec.uuid)?.hasAgent == true { row.append(("tools", .bool(true))) }
+    if CameraCaptureService.shared.isStreaming(rec.uuid) { row.append(("webcam", .bool(true))) }
     if rec.bootMode == .linuxISO, rec.installMediaPath != nil { row.append(("installerAttached", .bool(true))) }
     if let started = rec.lastStartedAt { row.append(("lastStartedAt", .text(started))) }
     if let system = rec.systemName { row.append(("systemName", .text(system))) }

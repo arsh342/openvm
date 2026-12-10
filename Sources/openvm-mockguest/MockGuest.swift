@@ -97,9 +97,13 @@ final class MockGuest {
             return .error(
                 .unknownType, message: "mock guest does not implement tools install",
                 correlationId: e.correlationId)
+        case .cameraRequest:
+            return .error(
+                .unknownType, message: "mock guest does not implement camera",
+                correlationId: e.correlationId)
         case .error, .echoReply, .helloReply, .vmReply, .clipboardReply, .fileReply, .timesyncReply,
             .sharedReply, .suspendReply, .dragReply, .printerReply, .audioReply, .displayReply,
-            .toolsReply:
+            .toolsReply, .cameraReply:
             return .error(
                 .unknownType, message: "only the opener drives; this side answers",
                 correlationId: e.correlationId)

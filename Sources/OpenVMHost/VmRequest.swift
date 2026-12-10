@@ -94,6 +94,7 @@ private nonisolated func run(_ op: String, _ r: VmRequest) -> Envelope {
         case "audio": return try audioOp(r)
         case "display": return try displayOp(r)
         case "tools-install": return try toolsInstallOp(r)
+        case "camera": return try cameraOp(r)
         case "flow-log", "flow-log-clear": return try flowLogOp(r)
         case "host-info": return try hostInfoOp(r)
         case "windows-iso-check": return try windowsISOCheckOp(r)

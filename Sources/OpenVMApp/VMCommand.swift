@@ -8,7 +8,7 @@ import OpenVMCore
 
 enum VMCommand: String, CaseIterable {
     case open, power, restart, pause
-    case shareClipboard, acceptFiles, shareFolder, ejectInstaller, installTools
+    case shareClipboard, acceptFiles, webcam, shareFolder, ejectInstaller, installTools
     case settings, delete
 }
 
@@ -90,6 +90,12 @@ extension VMCommand {
         case .shareFolder:
             return VMCommandState(
                 title: defaultTitle, symbol: defaultSymbol, enabled: vm.bootMode.hasAgent || vm.tools)
+        // The Mac's camera into a Linux guest's virtual webcam (tools required).
+        case .webcam:
+            return VMCommandState(
+                title: defaultTitle, symbol: defaultSymbol,
+                enabled: vm.bootMode == .linuxISO && vm.tools && vm.state == .running && idle,
+                checked: vm.webcam)
         case .ejectInstaller:
             return VMCommandState(
                 title: defaultTitle, symbol: defaultSymbol,
@@ -117,6 +123,7 @@ extension VMCommand {
         case .pause: return "Pause"
         case .shareClipboard: return "Share Clipboard"
         case .acceptFiles: return "Accept Files from the VM"
+        case .webcam: return "Webcam"
         case .shareFolder: return "Share Folder…"
         case .ejectInstaller: return "Eject Installer"
         case .installTools: return "Install Linux Tools…"
@@ -133,6 +140,7 @@ extension VMCommand {
         case .pause: return "pause.fill"
         case .shareClipboard: return "doc.on.clipboard"
         case .acceptFiles: return "tray.and.arrow.down"
+        case .webcam: return "video.fill"
         case .shareFolder: return "folder.badge.plus"
         case .ejectInstaller: return "eject"
         case .installTools: return "square.and.arrow.down"
@@ -161,8 +169,8 @@ extension VMCommand {
     }
 
     static let devices: [MenuEntry] = [
-        .command(.shareClipboard), .command(.acceptFiles), .separator, .command(.shareFolder),
-        .command(.ejectInstaller), .command(.installTools),
+        .command(.shareClipboard), .command(.acceptFiles), .command(.webcam), .separator,
+        .command(.shareFolder), .command(.ejectInstaller), .command(.installTools),
     ]
 
     /// The Virtual Machine menu in the menu bar.
@@ -226,6 +234,7 @@ extension VMCommand {
             }
         case .shareClipboard: await model.setClipboardSync(vm, !vm.clipboardSync)
         case .acceptFiles: await model.setOutbox(vm, !vm.outbox)
+        case .webcam: await model.setWebcam(vm, !vm.webcam)
         case .shareFolder: context.shareFolder(vm)
         case .ejectInstaller: await model.ejectInstaller(vm)
         case .installTools: await model.installLinuxTools(vm, openWindow: context.openWindow)

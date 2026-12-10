@@ -115,6 +115,55 @@ private nonisolated func stageToolsFile(_ g: LiveGuest, name: String, data: Data
     }
 }
 
+/// Webcam sharing for a Linux guest: opens the guest's virtual camera device,
+/// starts the Mac capture feeding it frames, and stops both together. Windows
+/// guests have no virtual camera yet (a Media Foundation source is the planned
+/// path), so they get a plain refusal.
+nonisolated func cameraOp(_ r: VmRequest) throws -> Envelope {
+    let record = try r.record()
+    guard case .text(let op)? = r.arg("op") else { return r.fail("camera needs an op") }
+    guard record.bootMode == .linuxISO else {
+        return r.fail("webcam sharing is not available for Windows guests yet")
+    }
+    let g = try r.liveGuest(record)
+    switch op {
+    case "status":
+        let reply = try GuestChannel.camera(g, body: .map([("op", .text("status"))]))
+        guard case .map(let fields) = reply else { return r.fail("guest camera reply was not a map") }
+        return r.ok(fields)
+    case "stop":
+        CameraCaptureService.shared.stop(uuid: record.uuid)
+        _ = try? GuestChannel.camera(g, body: .map([("op", .text("stop"))]))
+        return r.ok([("message", .text("webcam off"))])
+    case "start":
+        try CameraCaptureService.shared.ensureAuthorized()
+        let status = try GuestChannel.camera(
+            g,
+            body: .map([
+                ("op", .text("start")), ("width", .uint(UInt64(CameraCaptureService.width))),
+                ("height", .uint(UInt64(CameraCaptureService.height))),
+                ("fps", .uint(UInt64(CameraCaptureService.fps))),
+            ]))
+        guard case .map(let fields) = status else { return r.fail("guest camera reply was not a map") }
+        if case .text(let error)? = DaemonClient.field(fields, "error") { return r.fail(error) }
+        guard DaemonClient.field(fields, "ready") == .bool(true) else {
+            return r.fail("the guest has no virtual camera (install the camera support with the tools installer)")
+        }
+        do {
+            try CameraCaptureService.shared.start(guest: g)
+        } catch {
+            _ = try? GuestChannel.camera(g, body: .map([("op", .text("stop"))]))
+            throw error
+        }
+        note("openvmd: \(record.name): webcam sharing on")
+        var resultFields = fields
+        resultFields.append(("message", .text("webcam on")))
+        return r.ok(resultFields)
+    default:
+        return r.fail("camera op must be start, stop or status")
+    }
+}
+
 nonisolated func fileOp(_ r: VmRequest) throws -> Envelope {
     guard case .text(let id)? = r.arg("id") else { return r.fail("missing id") }
     let expectedOp = String(r.op.dropFirst("file-".count))

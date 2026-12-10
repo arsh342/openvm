@@ -10,12 +10,12 @@ import Testing
 struct VMCommandTests {
     private func vm(
         _ state: String, activity: String? = nil, bootMode: String = "windows", clipboardSync: Bool? = nil,
-        outbox: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil
+        outbox: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil, webcam: Bool? = nil
     ) -> VmSummary {
         VmSummary(
             row: FakeTransport.row(
                 "w", state: state, activity: activity, bootMode: bootMode, clipboardSync: clipboardSync,
-                outbox: outbox, linuxTools: linuxTools, tools: tools))!
+                outbox: outbox, linuxTools: linuxTools, tools: tools, webcam: webcam))!
     }
 
     @Test func powerFollowsTheState() {
@@ -75,6 +75,17 @@ struct VMCommandTests {
         #expect(
             !VMCommand.installTools.state(for: vm("running", activity: "stop", bootMode: "linux-iso"))
                 .enabled)
+    }
+
+    @Test func webcamNeedsALinuxGuestWithToolsRunning() {
+        let live = vm("running", bootMode: "linux-iso", tools: true)
+        #expect(VMCommand.webcam.state(for: live).enabled)
+        #expect(!VMCommand.webcam.state(for: live).checked)
+        let streaming = vm("running", bootMode: "linux-iso", tools: true, webcam: true)
+        #expect(VMCommand.webcam.state(for: streaming).checked)
+        #expect(!VMCommand.webcam.state(for: vm("running", bootMode: "linux-iso")).enabled)
+        #expect(!VMCommand.webcam.state(for: vm("stopped", bootMode: "linux-iso", tools: true)).enabled)
+        #expect(!VMCommand.webcam.state(for: vm("running", tools: true)).enabled)  // Windows: not yet
     }
 
     @Test func settingsAndSharingAreAlwaysThereForAVm() {
@@ -387,7 +398,7 @@ struct VMWindowTests {
         #expect(power?.label == "Start")
         #expect(power.map(controller.validateToolbarItem) == true)
         let devices = toolbar?.items.first { $0.itemIdentifier == .devices } as? NSMenuToolbarItem
-        #expect(devices?.menu.items.filter { !$0.isSeparatorItem }.count == 5)
+        #expect(devices?.menu.items.filter { !$0.isSeparatorItem }.count == 6)
     }
 
     /// A menu-bar command with this window in front is for this window's VM.

@@ -96,6 +96,17 @@ struct VMSettingsView: View {
             if let toolsNote = model.toolsNote {
                 Text(toolsNote).font(.callout).foregroundStyle(.secondary)
             }
+            Toggle(
+                "Share the Mac's camera with this VM",
+                isOn: Binding(
+                    get: { model.webcam },
+                    set: { on in Task { await model.setWebcam(on) } }))
+                .disabled(!(model.vm.tools && model.vm.state == .running) || model.working)
+            Text(
+                "Guest apps see an “openVM Camera” virtual webcam fed by this Mac's camera. "
+                    + "Needs the tools with camera support: update the tools once, restart the guest, "
+                    + "and macOS asks for camera permission the first time."
+            ).font(.callout).foregroundStyle(.secondary)
         }
     }
 

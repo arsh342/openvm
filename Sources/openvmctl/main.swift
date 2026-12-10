@@ -283,6 +283,14 @@ case "tools":
     }
     requestOp = "tools-install"
     args.append(("id", .text(argv[2])))
+case "camera":
+    guard argv.count == 3, ["start", "stop", "status"].contains(argv[1]) else {
+        print(usage)
+        exit(2)
+    }
+    requestOp = "camera"
+    args.append(("id", .text(argv[2])))
+    args.append(("op", .text(argv[1])))
 case "printer":
     if argv.count == 3, argv[1] == "list" {
         requestOp = "printer"

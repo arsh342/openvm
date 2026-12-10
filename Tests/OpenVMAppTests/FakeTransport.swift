@@ -77,7 +77,7 @@ nonisolated final class FakeTransport: HostTransport, @unchecked Sendable {
     static func row(
         _ name: String, state: String = "stopped", activity: String? = nil, bootMode: String = "windows",
         cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil,
-        printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil
+        printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil, webcam: Bool? = nil
     ) -> CBOR {
         var fields: [(key: String, value: CBOR)] = [
             ("name", .text(name)), ("state", .text(state)), ("uuid", .text("uuid-\(name)")),
@@ -90,11 +90,12 @@ nonisolated final class FakeTransport: HostTransport, @unchecked Sendable {
         if let printing { fields.append(("printing", .bool(printing))) }
         if let linuxTools { fields.append(("linuxTools", .bool(linuxTools))) }
         if let tools { fields.append(("tools", .bool(tools))) }
+        if let webcam { fields.append(("webcam", .bool(webcam))) }
         return .map(fields)
     }
 
-    static func summary(_ name: String = "w", state: String = "stopped", bootMode: String = "windows", cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil, printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil) -> VmSummary {
-        VmSummary(row: row(name, state: state, bootMode: bootMode, cpus: cpus, memoryMB: memoryMB, timezone: timezone, clipboardSync: clipboardSync, outbox: outbox, printing: printing, linuxTools: linuxTools, tools: tools))!
+    static func summary(_ name: String = "w", state: String = "stopped", bootMode: String = "windows", cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil, printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil, webcam: Bool? = nil) -> VmSummary {
+        VmSummary(row: row(name, state: state, bootMode: bootMode, cpus: cpus, memoryMB: memoryMB, timezone: timezone, clipboardSync: clipboardSync, outbox: outbox, printing: printing, linuxTools: linuxTools, tools: tools, webcam: webcam))!
     }
 
     /// What `host-info` answers on a Mac with 8 CPUs and 16 GiB.

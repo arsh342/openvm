@@ -217,6 +217,18 @@ final class VMListModel: ObservableObject {
         }
     }
 
+    /// Turns webcam sharing for one VM on or off (Linux guests with tools).
+    func setWebcam(_ vm: VmSummary, _ on: Bool) async {
+        do {
+            _ = try await transport.send(
+                "camera", [("id", .text(vm.uuid)), ("op", .text(on ? "start" : "stop"))])
+            lastError = nil
+        } catch {
+            lastError = "\(error)"
+        }
+        await refresh()
+    }
+
     /// Turns clipboard sharing for one VM on or off. It may change while the VM runs.
     func setClipboardSync(_ vm: VmSummary, _ on: Bool) async {
         do {

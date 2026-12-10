@@ -31,6 +31,8 @@ public nonisolated enum MessageType: UInt16, Sendable {
     case displayReply = 25  // ← guest: {width: uint, height: uint, error?: text}
     case toolsRequest = 26  // → guest: {op: "install"}; agent runs the staged installer
     case toolsReply = 27  // ← guest: {error?: text}
+    case cameraRequest = 28  // → guest: {op: "start"|"frame"|"stop"|"status", ...}; feeds the virtual webcam
+    case cameraReply = 29  // ← guest: {ready?: bool, device?: text, error?: text}
 }
 
 extension Envelope {

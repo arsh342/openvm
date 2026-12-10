@@ -29,6 +29,8 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
     /// The guest's openVM tools answered on the channel this boot: clipboard, files and the
     /// other agent flows are live. Only ever true while the VM is running.
     public let tools: Bool
+    /// The Mac's camera is being streamed into this VM right now.
+    public let webcam: Bool
     /// A distribution's installer ISO is still attached to this VM.
     public let installerAttached: Bool
     /// When the VM was last started. Nil if never, or if the host is older than this field.
@@ -72,6 +74,7 @@ public nonisolated struct VmSummary: Sendable, Equatable, Identifiable {
         self.installing = flag("installing")
         self.linuxTools = flag("linuxTools")
         self.tools = flag("tools")
+        self.webcam = flag("webcam")
         self.installerAttached = flag("installerAttached")
         self.dropping = flag("dropping")
         self.lastStarted = text("lastStartedAt").flatMap(VmRegistry.iso8601.date(from:))

@@ -86,6 +86,25 @@ else
     echo "install.sh: warning: could not find your home directory; clipboard hook not installed" >&2
 fi
 
+# --- virtual webcam (v4l2loopback): the Mac's camera, when shared ---
+# Best effort: without the module the tools still install, and the camera
+# stays unavailable with a plain explanation from the agent. DKMS builds can
+# need Secure Boot key enrollment (MOK) before the module will load.
+printf 'options v4l2loopback devices=1 video_nr=10 exclusive_caps=1 card_label="openVM Camera"\n' \
+    > /etc/modprobe.d/openvm-camera.conf 2>/dev/null || true
+printf 'v4l2loopback\n' > /etc/modules-load.d/openvm-camera.conf 2>/dev/null || true
+printf 'KERNEL=="video10", TAG+="uaccess"\n' > /etc/udev/rules.d/99-openvm-camera.rules 2>/dev/null || true
+if command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y v4l2loopback-dkms \
+        || echo "install.sh: warning: v4l2loopback not installed (webcam unavailable)" >&2
+elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y v4l2loopback \
+        || echo "install.sh: warning: v4l2loopback not installed (Fedora needs RPM Fusion for it; webcam unavailable)" >&2
+fi
+modprobe v4l2loopback devices=1 video_nr=10 exclusive_caps=1 card_label="openVM Camera" 2>/dev/null \
+    || echo "install.sh: warning: could not load v4l2loopback now (it loads at boot; Secure Boot may need MOK enrollment)" >&2
+command -v udevadm >/dev/null 2>&1 && udevadm control --reload-rules 2>/dev/null || true
+
 # --- service ---
 cp -f "$src/openvm-tools.service" /etc/systemd/system/openvm-tools.service
 if command -v systemctl >/dev/null 2>&1; then

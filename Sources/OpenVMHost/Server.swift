@@ -102,7 +102,7 @@ nonisolated func serve(_ fd: Int32, dispatch: VmDispatch = vmOp) {
                     .sharedRequest, .sharedReply, .suspendRequest, .suspendReply,
                     .dragRequest, .dragReply, .printerRequest, .printerReply,
                     .audioRequest, .audioReply, .displayRequest, .displayReply,
-                    .toolsRequest, .toolsReply, .error:
+                    .toolsRequest, .toolsReply, .cameraRequest, .cameraReply, .error:
                     break  // client→daemon replies have no meaning here
                 }
             }

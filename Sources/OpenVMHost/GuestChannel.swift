@@ -239,6 +239,8 @@ nonisolated enum GuestChannel {
         request: .displayRequest, reply: .displayReply, id: 24, name: "display")
     private static let toolsKind = Exchange(
         request: .toolsRequest, reply: .toolsReply, id: 26, name: "tools install")
+    private static let cameraKind = Exchange(
+        request: .cameraRequest, reply: .cameraReply, id: 28, name: "camera")
 
     /// One echo round trip: the proof the agent is alive.
     static func ping(_ g: LiveGuest, timeoutSeconds: Int = 5) throws {
@@ -353,5 +355,21 @@ nonisolated enum GuestChannel {
     static func toolsInstall(_ g: LiveGuest) throws {
         _ = try pooledExchange(
             g, kind: toolsKind, body: .map([("op", .text("install"))]), timeoutSeconds: 600)
+    }
+
+    /// One camera exchange against the guest agent (start/stop/status reply
+    /// maps; errors come back as fields for the caller to explain).
+    static func camera(_ g: LiveGuest, body: CBOR) throws -> CBOR {
+        try pooledExchange(g, kind: cameraKind, body: body, timeoutSeconds: 10, acceptError: true)
+    }
+
+    /// One captured frame (YUY2) into the guest's virtual webcam.
+    static func cameraFrame(_ g: LiveGuest, width: Int, height: Int, data: Data) throws {
+        _ = try pooledExchange(
+            g, kind: cameraKind,
+            body: .map([
+                ("op", .text("frame")), ("width", .uint(UInt64(width))),
+                ("height", .uint(UInt64(height))), ("data", .bytes(data)),
+            ]), timeoutSeconds: 5, acceptError: true)
     }
 }

@@ -41,6 +41,8 @@ final class VMSettingsModel: ObservableObject {
     @Published private(set) var working = false
     /// Guidance or a result line for the tools install action, shown under its button.
     @Published private(set) var toolsNote: String?
+    /// Whether the Mac's camera is being streamed into this VM right now.
+    @Published private(set) var webcam: Bool
 
     private let transport: any HostTransport
     private let devices: DevicePreferences
@@ -63,6 +65,7 @@ final class VMSettingsModel: ObservableObject {
         self.outbox = vm.outbox
         self.printing = vm.printing
         self.linuxTools = vm.linuxTools
+        self.webcam = vm.webcam
     }
 
     /// What turning on Windows sound costs. Shown, and agreed to, before it is sent.
@@ -288,6 +291,21 @@ final class VMSettingsModel: ObservableObject {
                 + "(asks the guest password once), then log out and back in."
             : "Start the VM, then double-click “Install openVM Tools” on the OPENVMLINUXTOOLS disc "
                 + "(asks the guest password once), then log out and back in."
+    }
+
+    /// Turns webcam sharing on or off now (it is a stream, not a setting: nothing
+    /// about it is saved into the VM's record).
+    func setWebcam(_ on: Bool) async {
+        working = true
+        defer { working = false }
+        do {
+            _ = try await transport.send(
+                "camera", [("id", .text(vm.uuid)), ("op", .text(on ? "start" : "stop"))])
+            webcam = on
+            error = nil
+        } catch {
+            self.error = "\(error)"
+        }
     }
 
     private func act(_ body: () async throws -> Void) async {

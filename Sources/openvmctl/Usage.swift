@@ -35,6 +35,7 @@ let usage = """
       openvmctl drag drop <name|uuid> <host-path>...
       openvmctl drag send <name|uuid> <guest-path>
       openvmctl tools install <name|uuid>            (stage + install/update the guest tools; Linux, tools already present once)
+      openvmctl camera start|stop|status <name|uuid> (share this Mac's camera with a Linux guest)
       openvmctl printer list <name|uuid>
       openvmctl printer test <name|uuid> --name <printer>
       openvmctl audio status|test <name|uuid>

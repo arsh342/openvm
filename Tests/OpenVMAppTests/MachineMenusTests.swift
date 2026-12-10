@@ -107,7 +107,7 @@ struct MachineMenusTests {
         #expect(commands[1].isEnabled == false)  // a paused guest cannot restart
         let devices = menu.items.first { $0.title == "Devices" }!.submenu!
         menus.menuNeedsUpdate(devices)
-        #expect(titles(devices) == ["Share Clipboard", "Accept Files from the VM", "-", "Share Folder…", "Eject Installer", "Install Linux Tools…"])
+        #expect(titles(devices) == ["Share Clipboard", "Accept Files from the VM", "Webcam", "-", "Share Folder…", "Eject Installer", "Install Linux Tools…"])
         #expect(devices.items[0].state == .on)
         #expect(devices.items[0].target === menus)
     }

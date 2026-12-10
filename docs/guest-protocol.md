@@ -85,6 +85,8 @@ body keys.
 | 23   | audioReply     | `{running?: bool, device?: text, rate?: uint, state?: text, error?: text}` | — |
 | 24   | displayRequest | `{op?: "set"\|"capture", width?: uint, height?: uint, scale?: uint}`, scale 1 to 3 | displayReply |
 | 25   | displayReply   | `{width?: uint, height?: uint, scale?: uint, capture?: text, error?: text}` — the mode the guest holds, or the staged capture's name | — |
+| 28   | cameraRequest  | `{op: "start"\|"frame"\|"stop"\|"status", width?: uint, height?: uint, data?: bytes}` — feeds the guest's virtual webcam (YUY2 frames) | cameraReply |
+| 29   | cameraReply    | `{ready?: bool, device?: text, error?: text}` | — |
 | 26   | toolsRequest   | `{op: "install"}` — run the installer staged in the file-service directory | toolsReply |
 | 27   | toolsReply     | `{error?: text}` | — |
 
