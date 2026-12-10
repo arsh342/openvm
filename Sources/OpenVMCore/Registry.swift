@@ -107,6 +107,17 @@ public nonisolated enum VmRegistryError: Error, Equatable {
 public nonisolated struct VmRegistry: Sendable {
     public let path: URL
 
+    /// In-memory snapshot of the file, validated by (mtime, size) on every read: the
+    /// app polls `list` for the process lifetime, and re-reading + JSON-decoding the
+    /// whole registry per poll was pure churn. External edits still land (the stat
+    /// changes), and every write through `mutate` refreshes the snapshot.
+    private final class CacheBox: @unchecked Sendable {
+        var vms: [VmRecord]?
+        var stamp: (mtime: Date, size: Int)?
+        var stampSet = false
+    }
+    private let box = CacheBox()
+
     /// Default location: $OPENVM_HOME/vms.json, else ~/.openvm/vms.json.
     public static func defaultPath() -> URL {
         if let home = ProcessInfo.processInfo.environment["OPENVM_HOME"], !home.isEmpty {
@@ -124,18 +135,51 @@ public nonisolated struct VmRegistry: Sendable {
 
     /// Every VM record. A missing file is an empty list.
     public func list() throws -> [VmRecord] {
-        guard FileManager.default.fileExists(atPath: path.path) else { return [] }
+        Self.writeLock.lock()
+        defer { Self.writeLock.unlock() }
+        return try cachedList()
+    }
+
+    /// The file's identity for cache validation: (modification time, size), nil when missing.
+    private func stamp() -> (mtime: Date, size: Int)? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+            let mtime = attrs[.modificationDate] as? Date,
+            let size = (attrs[.size] as? NSNumber)?.intValue
+        else { return nil }
+        return (mtime, size)
+    }
+
+    /// Records from the snapshot when the file has not changed since it was taken.
+    /// Caller holds `writeLock` (as `mutate` does).
+    private func cachedList() throws -> [VmRecord] {
+        let current = stamp()
+        if box.stampSet, box.stamp?.mtime == current?.mtime, box.stamp?.size == current?.size,
+            let vms = box.vms
+        {
+            return vms
+        }
+        guard current != nil else {
+            box.vms = []
+            box.stamp = nil
+            box.stampSet = true
+            return []
+        }
         let data: Data
         do {
             data = try Data(contentsOf: path)
         } catch {
             throw VmRegistryError.io("read \(path.path): \(error)")
         }
+        let vms: [VmRecord]
         do {
-            return try JSONDecoder().decode(Container.self, from: data).vms
+            vms = try JSONDecoder().decode(Container.self, from: data).vms
         } catch {
             throw VmRegistryError.io("decode \(path.path): \(error)")
         }
+        box.vms = vms
+        box.stamp = current
+        box.stampSet = true
+        return vms
     }
 
     /// Resolve an identifier that is either a UUID or a name.
@@ -308,7 +352,7 @@ public nonisolated struct VmRegistry: Sendable {
     private func mutate<T>(_ change: (inout [VmRecord]) throws -> T) throws -> T {
         Self.writeLock.lock()
         defer { Self.writeLock.unlock() }
-        var vms = try list()
+        var vms = try cachedList()
         let result = try change(&vms)
         try save(vms)
         return result
@@ -329,6 +373,9 @@ public nonisolated struct VmRegistry: Sendable {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(Container(vms: vms))
             try data.write(to: path, options: [.atomic])
+            box.vms = vms
+            box.stamp = stamp()
+            box.stampSet = true
         } catch {
             throw VmRegistryError.io("write \(path.path): \(error)")
         }
