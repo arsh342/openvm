@@ -17,6 +17,8 @@ nonisolated final class CameraCaptureService: NSObject, @unchecked Sendable {
     static let height = 480
     static let fps = 30
 
+    private static var bundleID: String { Bundle.main.bundleIdentifier ?? "dev.openvm.app" }
+
     private let lock = NSLock()
     private var session: AVCaptureSession?
     private var targets: [String: LiveGuest] = [:]
@@ -40,10 +42,18 @@ nonisolated final class CameraCaptureService: NSObject, @unchecked Sendable {
             AVCaptureDevice.requestAccess(for: .video) { granted = $0; gate.signal() }
             _ = gate.wait(timeout: .now() + 10)
             guard granted else {
-                throw GuestBootError.failure("camera access was not granted (System Settings ▸ Privacy & Security ▸ Camera)")
+                throw GuestBootError.failure(
+                    "camera access was not granted. If openVM does not appear in System Settings "
+                        + "▸ Privacy & Security ▸ Camera, run `tccutil reset Camera \(Self.bundleID)` "
+                        + "in Terminal and try again")
             }
         case .denied, .restricted:
-            throw GuestBootError.failure("camera access is denied (System Settings ▸ Privacy & Security ▸ Camera)")
+            // Denied with no Settings entry is a known orphaned-record state after
+            // an ad-hoc re-sign: the reset command is the way out, macOS asks again.
+            throw GuestBootError.failure(
+                "camera access is denied for openVM. If openVM is not listed in System Settings "
+                    + "▸ Privacy & Security ▸ Camera, run `tccutil reset Camera \(Self.bundleID)` "
+                    + "in Terminal, then try again")
         @unknown default:
             throw GuestBootError.failure("camera access is unavailable")
         }
