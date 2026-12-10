@@ -363,41 +363,6 @@ the seam without a per-VM switch checked on the host. See
 
 See [docs/testing.md](docs/testing.md) for what each one covers.
 
-```
-openvm/
-├── Package.swift            Swift package manifest (targets, platforms)
-├── Makefile                 build / test / app / payload entry points
-├── README.md · CHANGELOG.md · CONTRIBUTING.md · SECURITY.md · LICENSE
-│
-├── Sources/
-│   ├── OpenVMCore/          wire protocol (OVMC/CBOR), VM registry, shared rules
-│   ├── OpenVMHost/          host library — VM lifecycle, guest channel, features
-│   ├── OpenVMWindows/       Windows guest Virtualization.framework configuration
-│   ├── OpenVMApp/           the app — VM windows, library, wizard, menu bar
-│   ├── openvmd/             headless host (daemon entry point)
-│   ├── openvmctl/           command-line client
-│   └── openvm-mockguest/    guest stand-in for tests
-│
-├── Tests/
-│   ├── OpenVMCoreTests/     protocol, registry and policy tests
-│   ├── OpenVMDaemonTests/   host, tasks and download tests
-│   └── OpenVMAppTests/      app model tests + UI snapshots
-│
-├── tools/
-│   ├── build/               payload, install-media, agent and icon builders
-│   ├── guest/               guest agents (C), Linux tools installer, shared codec
-│   ├── uefi/                Windows boot chainloader + framebuffer driver
-│   ├── windows/             in-guest install / first-boot scripts
-│   └── test/                C agent tests, conformance, daemon/Windows smokes
-│
-└── docs/
-    ├── architecture.md · daemon-protocol.md · guest-protocol.md   design contracts
-    ├── vm-records.md · windows-guests.md · gui-notes.md           records and notes
-    ├── threat-model.md · testing.md · manual-checks.md            security + acceptance
-    ├── evidence/            dated smoke and manual-check evidence
-    ├── images/              screenshots used in the docs
-    └── patches/             upstream driver patches (viogpudo mode-change)
-```
 
 ## Documentation
 
