@@ -42,10 +42,16 @@ final class VMSettingsModel: ObservableObject {
 
     private let transport: any HostTransport
     private let devices: DevicePreferences
+    /// How often `pollSound` re-asks while a sound change settles; tests shrink it.
+    private let soundPoll: Duration
 
-    init(vm: VmSummary, transport: any HostTransport, devices: DevicePreferences = DevicePreferences()) {
+    init(
+        vm: VmSummary, transport: any HostTransport, devices: DevicePreferences = DevicePreferences(),
+        soundPoll: Duration = .seconds(1)
+    ) {
         self.vm = vm
         self.transport = transport
+        self.soundPoll = soundPoll
         self.devices = devices
         self.microphone = devices.microphone(vm.uuid)
         self.cpus = vm.cpus
@@ -208,7 +214,10 @@ final class VMSettingsModel: ObservableObject {
             _ = try await self.transport.send(
                 "audio", [("id", .text(self.vm.uuid)), ("op", .text("enable")), ("testMode", .bool(true))])
         }
-        await reloadSound()
+        // The guest runs the change in the background and answers "pending" at once;
+        // follow status until it leaves "off" (pending, on, or failed). An older
+        // synchronous agent has already finished, so the first poll settles it.
+        await pollSound { $0 != "off" }
     }
 
     /// Turning it off needs no consent.
@@ -216,7 +225,17 @@ final class VMSettingsModel: ObservableObject {
         working = true
         defer { working = false }
         await act { _ = try await self.transport.send("audio", [("id", .text(self.vm.uuid)), ("op", .text("disable"))]) }
-        await reloadSound()
+        await pollSound { $0 == "off" || $0 == "failed" }
+    }
+
+    /// Polls the sound status once a second until it satisfies `done` (bounded, so a
+    /// guest that never settles does not hold the settings window for ever).
+    private func pollSound(done: (String) -> Bool) async {
+        for _ in 0..<120 {
+            await reloadSound()
+            if let soundState, done(soundState) { return }
+            try? await Task.sleep(for: soundPoll)
+        }
     }
 
     private func reloadSound() async {

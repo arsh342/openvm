@@ -11,7 +11,7 @@ struct VMSettingsModelTests {
         _ vm: VmSummary, host: FakeTransport = FakeTransport()
     ) async -> (VMSettingsModel, FakeTransport) {
         host.respond("host-info", with: FakeTransport.hostInfoFields)
-        let model = VMSettingsModel(vm: vm, transport: host)
+        let model = VMSettingsModel(vm: vm, transport: host, soundPoll: .milliseconds(1))
         await model.load()
         return (model, host)
     }
@@ -107,7 +107,9 @@ struct VMSettingsModelTests {
         #expect(!host.values("audio", "op").contains(.text("enable")))  // nothing is sent without consent
         #expect(model.error != nil)
         model.error = nil
+        host.respond("audio", with: [("state", .text("pending"))])
         await model.enableSound(consented: true)
+        #expect(model.soundState == "pending")  // status was followed until the change settled
         #expect(host.values("audio", "op").contains(.text("enable")))
         #expect(host.values("audio", "testMode") == [.bool(true)])  // sent with the enable, and only with it
     }

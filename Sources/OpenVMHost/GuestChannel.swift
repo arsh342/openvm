@@ -317,7 +317,9 @@ nonisolated enum GuestChannel {
     }
 
     /// A Windows guest runs a script for every audio op, and enable and disable
-    /// change the driver store.
+    /// change the driver store. Current agents run those in the background and
+    /// answer "pending" at once; the long timeout stays for older synchronous
+    /// agents still installed in guests.
     static func audio(_ g: LiveGuest, body: CBOR) throws -> CBOR {
         var seconds = 15.0
         if let op = text("op", in: body), op == "enable" || op == "disable" { seconds = 120 }

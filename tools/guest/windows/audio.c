@@ -106,6 +106,53 @@ static void sound_status(char *state, size_t state_cap, char *detail, size_t det
 }
 #endif
 
+#ifdef OPENVM_REAL_WIN32
+/* enable/disable run sound.ps1, which can take over a minute (the driver store
+ * work) — and the agent answers one request at a time, so running it inline
+ * would stop ping and everything else with it. Like printer sync, the script
+ * runs on its own thread: the change op answers "pending" at once, and a
+ * failure is written to sound.failed, where `status` already reads it. */
+static struct {
+    HANDLE thread;
+    char op[16];
+    char state[16];
+    char detail[256];
+    int ok;
+} g_audio;
+
+static DWORD WINAPI audio_thread(LPVOID unused) {
+    (void)unused;
+    g_audio.ok = sound_script(g_audio.op, 110000, g_audio.state, sizeof g_audio.state,
+                              g_audio.detail, sizeof g_audio.detail);
+    return 0;
+}
+
+/* Reaps a finished change thread, recording its failure for `status`. Returns
+ * 1 while a change is still running. */
+static int audio_change_running(void) {
+    if (g_audio.thread == NULL)
+        return 0;
+    if (WaitForSingleObject(g_audio.thread, 0) != WAIT_OBJECT_0)
+        return 1;
+    CloseHandle(g_audio.thread);
+    g_audio.thread = NULL;
+    if (!g_audio.ok || ovmc_strcmp(g_audio.state, "failed") == 0) {
+        agent_log("audio %s failed: %s", g_audio.op, g_audio.detail);
+        HANDLE f = CreateFileW(L"C:\\openvm\\sound\\sound.failed", GENERIC_WRITE, FILE_SHARE_READ,
+                               NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD did = 0;
+            size_t len = ovmc_strlen(g_audio.detail);
+            if (len > 255)
+                len = 255;
+            WriteFile(f, g_audio.detail, (DWORD)len, &did, NULL);
+            CloseHandle(f);
+        }
+    }
+    return 0;
+}
+#endif
+
 static void handle_audio(SOCKET fd, const uint8_t *body, const struct ovmc_pair *pairs,
                          size_t count, uint64_t cid) {
     const struct ovmc_pair *op_pair = ovmc_find(body, pairs, count, "op");
@@ -129,10 +176,27 @@ static void handle_audio(SOCKET fd, const uint8_t *body, const struct ovmc_pair 
 #ifdef OPENVM_REAL_WIN32
     char state[16], detail[256];
     int ok = 1;
-    if (is_change)
-        ok = sound_script(op, 110000, state, sizeof state, detail, sizeof detail);
-    else
+    if (audio_change_running()) {
+        if (is_change)
+            audio_reply(fd, cid, "pending", NULL, NULL);
+        else
+            sound_status(state, sizeof state, detail, sizeof detail);
+        if (is_change)
+            return;
+    } else if (is_change) {
+        ovmc_memcpy(g_audio.op, op, op_len + 1);
+        g_audio.state[0] = g_audio.detail[0] = '\0';
+        g_audio.ok = 0;
+        g_audio.thread = CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+        if (g_audio.thread == NULL) {
+            audio_reply(fd, cid, "failed", NULL, "could not start the audio script");
+            return;
+        }
+        audio_reply(fd, cid, "pending", NULL, NULL);
+        return;
+    } else {
         sound_status(state, sizeof state, detail, sizeof detail);
+    }
     if (!ok || ovmc_strcmp(state, "failed") == 0) {
         audio_reply(fd, cid, state, NULL, detail[0] ? detail : "sound.ps1 failed");
         return;
