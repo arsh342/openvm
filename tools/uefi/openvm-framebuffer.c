@@ -67,6 +67,7 @@ static EFI_GRAPHICS_OUTPUT_PROTOCOL *gDeviceGop;
 static EFI_GRAPHICS_OUTPUT_PROTOCOL_BLT gDeviceBlt;
 static UINT8 *gShadow;
 static BOOLEAN gFlushing;
+static EFI_EVENT gFlushTimer;
 
 /* The compiler may emit calls to these even in freestanding code. */
 void *memcpy(void *dst, const void *src, UINTN n) {
@@ -273,6 +274,13 @@ static void EFIAPI stop_flushing(EFI_EVENT event, void *context) {
     (void)event;
     (void)context;
     gFlushing = FALSE;
+    /* Cancel and close the flush timer itself: a periodic event left armed would
+     * keep waking the CPU every FLUSH_100NS for the rest of the boot session. */
+    if (gFlushTimer != NULL) {
+        gBS->SetTimer(gFlushTimer, TimerCancel, 0);
+        gBS->CloseEvent(gFlushTimer);
+        gFlushTimer = NULL;
+    }
 }
 
 /* Hook every GOP instance not hooked yet; returns how many were added. */
@@ -378,11 +386,11 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     for (UINTN i = 0; i < gHookCount; i++)
         patch_gop(gHooks[i].gop);
 
-    EFI_EVENT timer = NULL, ebs = NULL;
+    EFI_EVENT ebs = NULL;
     if (gShadow != NULL &&
-        gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, flush_frame, NULL, &timer) ==
-            EFI_SUCCESS &&
-        gBS->SetTimer(timer, TimerPeriodic, FLUSH_100NS) == EFI_SUCCESS)
+        gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, flush_frame, NULL,
+                         &gFlushTimer) == EFI_SUCCESS &&
+        gBS->SetTimer(gFlushTimer, TimerPeriodic, FLUSH_100NS) == EFI_SUCCESS)
         gFlushing = TRUE;
     gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_CALLBACK, stop_flushing, NULL, &gExitBootServicesGuid,
                        &ebs);

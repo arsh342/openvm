@@ -26,7 +26,7 @@ build_one() {
     local OBJ="$(dirname "$OUT")/$(basename "$SRC" .c).obj"
     mkdir -p "$(dirname "$OUT")"
 
-    clang --target=aarch64-windows-msvc -ffreestanding -fno-stack-protector -nostdlib -c \
+    clang --target=aarch64-windows-msvc -O2 -ffreestanding -fno-stack-protector -nostdlib -c \
         -I "$UEFI_INCLUDE" -I "$UEFI_INCLUDE/AArch64" -I "$UEFI_INCLUDE/Generic" \
         -I "$(dirname "$0")/../uefi" \
         ${EXTRA_DEFS} \
