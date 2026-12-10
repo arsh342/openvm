@@ -75,6 +75,11 @@ Desktop session: GNOME on Wayland (`ubuntu_bootstra` installer, XWayland present
   added instead: guest listed the folder and read `hello.txt`; guest wrote
   `reply.txt` (`from-guest-share`) which appeared on the Mac in the shared folder.
   Both directions confirmed.
+- Uid-mapping investigated and **rejected by the platform**: mounting the tag with
+  `-o uid=<desktop uid>,gid=<gid>` (or `dmode/fmode`) fails with mount exit 32 —
+  Apple's virtio-fs daemon accepts no remapping options (manual mount + agent
+  journal, 2026-12-10). The agent mounts plainly; making a normal 0755 Mac folder
+  writable in the guest would need a VZ-side option that does not exist.
 
 ## Drag-in, clock, printing — work
 
