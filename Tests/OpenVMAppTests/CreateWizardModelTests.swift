@@ -88,7 +88,7 @@ struct CreateWizardModelTests {
     @Test func defaultsFollowTheOs() async {
         let (model, _) = await wizard()
         #expect(model.os == .linuxISO)  // what the wizard opens on
-        #expect((model.cpus, model.memoryMB, model.diskGB) == (4, 4096, 64))
+        #expect((model.cpus, model.memoryMB, model.diskGB) == (4, 8192, 64))
         #expect(model.name == "linux-vm")
         model.os = .windows
         #expect((model.cpus, model.memoryMB, model.diskGB) == (4, 8192, 64))

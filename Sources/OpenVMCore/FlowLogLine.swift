@@ -29,6 +29,10 @@ public nonisolated struct FlowLogLine: Sendable, Equatable {
         self.count = Int(clamping: number("count") ?? 1)
     }
 
+    /// Clipboard crossings: recorded in the log (the CLI shows them), but too frequent
+    /// to list in Settings, where they bury everything else on every focus switch.
+    public var isClipboard: Bool { kind == "clipboard-to-guest" || kind == "clipboard-from-guest" }
+
     /// What happened, in one line. A kind this version does not know is shown by its name.
     public var sentence: String {
         let size = bytes.map { " (\(Self.size($0)))" } ?? ""

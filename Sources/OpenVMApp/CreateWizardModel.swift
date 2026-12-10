@@ -68,7 +68,7 @@ final class CreateWizardModel: ObservableObject {
     }
     @Published var name = ""
     @Published var cpus = 4
-    @Published var memoryMB = 4096
+    @Published var memoryMB = 8192
     @Published var diskGB = 32
     /// The Windows account. The password stays here, in memory, until the install media has it.
     @Published var accountName = ""
@@ -155,7 +155,10 @@ final class CreateWizardModel: ObservableObject {
 
     private func applyDefaults() {
         cpus = 4
-        memoryMB = os == .windows ? 8192 : 4096
+        // 8 GB for both: a modern GNOME/KDE desktop does not fit in 4 GB alongside its
+        // installer (memory pressure kills apps mid-install — seen on Ubuntu 26.04),
+        // clamped to what this Mac allows a VM when the host info is already loaded.
+        memoryMB = min(8192, host?.maxMemoryMB ?? 8192)
         diskGB = 64
         // A name the person typed is theirs; only the one this wizard suggested is replaced.
         if name.isEmpty || name == lastDefaultName {

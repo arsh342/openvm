@@ -85,10 +85,11 @@ extension VMCommand {
         // These work through the guest's openVM tools, so a guest without them has nothing to offer.
         case .acceptFiles:
             return VMCommandState(
-                title: defaultTitle, symbol: defaultSymbol, enabled: vm.bootMode.hasAgent,
-                checked: vm.bootMode.hasAgent && vm.outbox)
+                title: defaultTitle, symbol: defaultSymbol, enabled: vm.bootMode.hasAgent || vm.tools,
+                checked: (vm.bootMode.hasAgent || vm.tools) && vm.outbox)
         case .shareFolder:
-            return VMCommandState(title: defaultTitle, symbol: defaultSymbol, enabled: vm.bootMode.hasAgent)
+            return VMCommandState(
+                title: defaultTitle, symbol: defaultSymbol, enabled: vm.bootMode.hasAgent || vm.tools)
         case .ejectInstaller:
             return VMCommandState(
                 title: defaultTitle, symbol: defaultSymbol,
