@@ -20,19 +20,6 @@ static int already_mounted(const char *name, const char *path) {
         }
     }
     fclose(mounts);
-    if (found) {
-        /* Mounted without the uid mapping (e.g. before an agent upgrade): the
-         * entries still arrive root-owned, so remount rather than fast-path. */
-        uid_t uid;
-        gid_t gid;
-        if (desktop_session_ids(&uid, &gid)) {
-            char dirpath[300];
-            snprintf(dirpath, sizeof dirpath, "%s/%s", OPENVM_FS_ROOT, name);
-            struct stat st;
-            if (stat(dirpath, &st) != 0 || st.st_uid != uid)
-                found = 0;
-        }
-    }
     return found;
 }
 
@@ -69,8 +56,6 @@ static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *p
      * an absolute path of [A-Za-z0-9._-] components, so the quoting holds. */
     if (!(mounting && already_mounted(name, path))) {
     char cmd[1536];
-    char mount_opts[64];
-    virtiofs_mount_opts(mount_opts, sizeof mount_opts);
     if (mounting) {
         snprintf(cmd, sizeof cmd,
                  "modprobe virtiofs 2>/dev/null; "
@@ -82,14 +67,14 @@ static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *p
                  "echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
                  "mkdir -p " OPENVM_FS_ROOT " && "
                  "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
-                 "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "%s; } 2>&1 && "
+                 "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } 2>&1 && "
                  "{ [ -d '" OPENVM_FS_ROOT "/%s' ] || { umount " OPENVM_FS_ROOT " 2>/dev/null; "
-                 "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "%s; }; } 2>&1 && "
+                 "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; }; } 2>&1 && "
                  "[ -d '" OPENVM_FS_ROOT
                  "/%s' ] || { echo 'share %s is not in the virtio-fs device'; false; } && "
                  "{ umount '%s' 2>/dev/null; mkdir -p '%s' && mount --bind '" OPENVM_FS_ROOT
                  "/%s' '%s'; } 2>&1",
-                 mount_opts, name, mount_opts, name, name, path, path, name, path);
+                 name, name, name, path, path, name, path);
     } else {
         snprintf(cmd, sizeof cmd, "umount '%s' 2>&1", path);
     }
