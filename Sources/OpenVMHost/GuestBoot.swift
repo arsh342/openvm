@@ -57,11 +57,13 @@ nonisolated final class LiveVMs: @unchecked Sendable {
         return g
     }
 
-    /// The guest's tools answered the post-boot probe (linux-iso only): agent flows are live now.
-    func markAgentPresent(_ id: String) {
+    /// The guest's tools answered (post-boot probe, a ping, an on-demand re-ping):
+    /// agent flows are live now. Boot-checked, so a late answer from a previous
+    /// boot cannot mark a newer one present before its own agent is up.
+    func markAgentPresent(_ id: String, boot: UUID) {
         lock.lock()
         defer { lock.unlock() }
-        vms[id]?.agentPresent = true
+        if vms[id]?.boot == boot { vms[id]?.agentPresent = true }
     }
 
     /// The guest finished booting: channel operations may use it now.

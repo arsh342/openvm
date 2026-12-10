@@ -290,7 +290,7 @@ nonisolated func probeLinuxTools(record: VmRecord) {
             guard let live = liveVMs.peek(record.uuid), live.boot == boot else { return }
             do {
                 try GuestChannel.ping(live, timeoutSeconds: 2)
-                liveVMs.markAgentPresent(record.uuid)
+                liveVMs.markAgentPresent(record.uuid, boot: boot)
                 return
             } catch {
                 try? await Task.sleep(for: .seconds(2))

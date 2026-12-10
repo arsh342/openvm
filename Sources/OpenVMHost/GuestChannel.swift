@@ -132,8 +132,18 @@ nonisolated enum GuestChannel {
     ) throws -> CBOR {
         // `ping` passes requireAgent: false — it is the presence test itself, run on guests
         // whose agentPresent is still false (the linux-iso post-boot probe).
-        guard !requireAgent || g.hasAgent else {
-            throw GuestBootError.failure("this guest has no openVM tools")
+        if requireAgent && !g.hasAgent {
+            // The probe runs only in the first minutes after boot (trying for ~60
+            // rounds): a person who installs the tools later in that same boot —
+            // the normal first-boot flow — would otherwise stay "agentless" until
+            // the VM restarts, though the agent answers fine. Re-ping once here:
+            // success marks the agent present (boot-checked); failure keeps the
+            // instant refusal a truly agentless guest gets.
+            try? ping(g)
+            // `g` is a copy: the flag lives on the stored instance the ping marked.
+            guard let live = liveVMs.peek(g.uuid), live.boot == g.boot, live.hasAgent else {
+                throw GuestBootError.failure("this guest has no openVM tools")
+            }
         }
         let lock = guestLock(g.uuid)
         lock.lock()
@@ -233,6 +243,9 @@ nonisolated enum GuestChannel {
         _ = try pooledExchange(
             g, kind: echoKind, body: .map([("ping", .text("hallo"))]),
             timeoutSeconds: Double(timeoutSeconds), requireAgent: false)
+        // An answered ping is proof of tools whatever asked: remember it, so a
+        // manually pinged (or on-demand re-pinged) guest stops refusing agent ops.
+        liveVMs.markAgentPresent(g.uuid, boot: g.boot)
     }
 
     static func echo(fd: Int32, timeoutSeconds: Int = 5) throws {
