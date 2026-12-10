@@ -217,13 +217,15 @@ static int drop_mount_share(const char *share) {
     if (stat(visible, &vst) == 0 && S_ISDIR(vst.st_mode))
         return 1;
     char cmd[512];
+    char mount_opts[64];
+    virtiofs_mount_opts(mount_opts, sizeof mount_opts);
     snprintf(cmd, sizeof cmd,
              "modprobe virtiofs 2>/dev/null; echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
              "mkdir -p " OPENVM_FS_ROOT " && "
              "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
-             "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } >/dev/null 2>&1; "
+             "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "%s; } >/dev/null 2>&1; "
              "[ -d '" OPENVM_FS_ROOT "/drops/%s' ]",
-             share);
+             mount_opts, share);
     return system(cmd) == 0;
 #endif
 }
@@ -359,13 +361,15 @@ static int send_mount_outbox(void) {
     if (stat(outbox, &st) == 0 && S_ISDIR(st.st_mode))
         return 1;
     char cmd[512];
+    char mount_opts[64];
+    virtiofs_mount_opts(mount_opts, sizeof mount_opts);
     snprintf(cmd, sizeof cmd,
              "modprobe virtiofs 2>/dev/null; "
              "mkdir -p " OPENVM_FS_ROOT " && "
              "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
-             "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } >/dev/null 2>&1; "
+             "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "%s; } >/dev/null 2>&1; "
              "[ -d '%s' ]",
-             outbox);
+             mount_opts, outbox);
     if (system(cmd) != 0)
         return 0;
     return stat(outbox, &st) == 0 && S_ISDIR(st.st_mode);
