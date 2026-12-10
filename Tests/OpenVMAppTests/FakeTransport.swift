@@ -98,6 +98,6 @@ nonisolated final class FakeTransport: HostTransport, @unchecked Sendable {
     /// What `host-info` answers on a Mac with 8 CPUs and 16 GiB.
     static let hostInfoFields: [(key: String, value: CBOR)] = [
         ("maxCpus", .uint(8)), ("maxMemoryMB", .uint(16384)), ("freeDiskMB", .uint(500_000)),
-        ("linuxReady", .bool(true)), ("hostWimlib", .bool(false)),
+        ("hostWimlib", .bool(false)),
     ]
 }

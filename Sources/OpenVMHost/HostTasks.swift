@@ -1,5 +1,5 @@
-// HostTasks — long jobs the host runs for a client: fetching the helper VM's files, and
-// building Windows media. A job is one of a fixed list (`plan(kind:)`), never a command a client
+// HostTasks — long jobs the host runs for a client: building Windows media. A job is one
+// of a fixed list (`plan(kind:)`), never a command a client
 // names, so the socket cannot be used to run anything. Each runs as a child in its own process
 // group, so cancelling stops it and everything it started (a fetch runs curl).
 import Darwin
@@ -22,10 +22,6 @@ nonisolated struct TaskInputs {
     var home: URL?
     /// `wimlib-imagex` on this Mac, if there is one.
     var wimlib: String?
-    /// The program that runs a helper VM job (this host's own executable).
-    var helper: String?
-    /// The helper VM has what it boots from: its fetched files and the overlay.
-    var helperReady = false
 }
 
 nonisolated enum TaskError: Error, CustomStringConvertible {
@@ -35,8 +31,6 @@ nonisolated enum TaskError: Error, CustomStringConvertible {
     case cannotStart(String)
     case badArgument(String)
     case noWindowsSupport
-    case needsWimlib
-    case needsLinuxFiles
 
     var description: String {
         switch self {
@@ -48,10 +42,6 @@ nonisolated enum TaskError: Error, CustomStringConvertible {
         case .badArgument(let why): return why
         case .noWindowsSupport:
             return "this build cannot build Windows media: its payload has no Windows part (building that needs zig, clang and lld; see tools/build/mk-payload.sh)"
-        case .needsWimlib:
-            return "building Windows media needs wimlib: openVM downloads a pinned copy on first use, or use the helper VM (task fetch-linux), or brew install wimlib"
-        case .needsLinuxFiles:
-            return "the helper VM's files are missing (task fetch-linux), and the pinned wimlib download is unavailable"
         }
     }
 }
@@ -103,7 +93,7 @@ nonisolated final class HostTasks: @unchecked Sendable {
     /// The command for a kind of job, or why it cannot be run. The only inputs are the host's own:
     /// nothing a client sends becomes part of a command.
     static func plan(
-        kind: String, payload: URL?, support: URL?, inputs: TaskInputs = TaskInputs()
+        kind: String, payload: URL?, inputs: TaskInputs = TaskInputs()
     ) -> Result<TaskPlan, TaskError> {
         switch kind {
         case "windows-media":
@@ -142,32 +132,13 @@ nonisolated final class HostTasks: @unchecked Sendable {
             if inputs.arguments["display-fixed"] == "yes" { environment["OPENVM_VIOGPU_FIXED"] = "1" }
             if let wimlib = inputs.wimlib {
                 environment["OPENVM_WIMLIB"] = wimlib  // the Mac's own copy is faster, so it is preferred
-            } else if let helper = inputs.helper {
-                // The media script downloads a pinned wimlib itself when it can (native,
-                // no VM); the helper is only its fallback, so missing helper files must
-                // not block the attempt — the script fails plainly if neither works.
-                if inputs.helperReady { environment["OPENVM_WIM_EXEC"] = helper }
-            } else {
-                return .failure(.needsWimlib)
             }
+            // No wimlib on this Mac: the media script downloads a pinned copy itself
+            // (or fails plainly saying so); the host no longer runs a helper VM for it.
             return .success(
                 TaskPlan(
                     executable: "/bin/sh", arguments: [script.path, iso.path, output], environment: environment,
                     output: output))
-        case "fetch-linux":
-            guard let payload else { return .failure(.noPayload) }
-            let script = payload.appendingPathComponent("linux/fetch-linux.sh")
-            guard FileManager.default.fileExists(atPath: script.path) else {
-                return .failure(.missing("linux/fetch-linux.sh"))
-            }
-            var environment: [String: String] = [:]
-            if let support { environment["OPENVM_SUPPORT"] = support.path }
-            // A prebuilt unpacker, so a Mac without a C compiler can still fetch the guest.
-            let zboot = payload.appendingPathComponent("linux/openvm-zboot")
-            if FileManager.default.isExecutableFile(atPath: zboot.path) || FileManager.default.fileExists(atPath: zboot.path) {
-                environment["OPENVM_ZBOOT"] = zboot.path
-            }
-            return .success(TaskPlan(executable: "/bin/sh", arguments: [script.path], environment: environment))
         default:
             return .failure(.unknownKind(kind))
         }
@@ -354,10 +325,8 @@ nonisolated func taskStartOp(_ r: VmRequest) throws -> Envelope {
         "wimlib-imagex",
         in: (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
             + ["/opt/homebrew/bin", "/usr/local/bin"])
-    let inputs = TaskInputs(
-        arguments: arguments, home: home, wimlib: wimlib, helper: Bundle.main.executablePath,
-        helperReady: GuestBoot.supportArtifacts() != nil && GuestPayload.overlay != nil)
-    switch HostTasks.plan(kind: kind, payload: GuestPayload.root, support: GuestBoot.supportBase(), inputs: inputs) {
+    let inputs = TaskInputs(arguments: arguments, home: home, wimlib: wimlib)
+    switch HostTasks.plan(kind: kind, payload: GuestPayload.root, inputs: inputs) {
     case .failure(let error): return r.fail(error.description)
     case .success(let plan):
         do {

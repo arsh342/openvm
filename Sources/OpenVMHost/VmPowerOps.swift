@@ -108,7 +108,7 @@ nonisolated func startVm(_ r: VmRequest) throws -> Envelope {
                 cpus: record.cpus, memoryMB: record.memoryMB,
                 consoleURL: home.appendingPathComponent("\(record.name).console.log"),
                 diskURL: record.diskPath.map { URL(fileURLWithPath: $0) },
-                vmUUID: record.uuid, artifactPort: artifactPort,
+                vmUUID: record.uuid,
                 timezone: record.timezone, bootMode: record.mode,
                 variableStorePath: record.variableStorePath, shares: record.shares ?? [],
                 installMediaPath: record.installMediaPath,

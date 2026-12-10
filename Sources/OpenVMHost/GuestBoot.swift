@@ -1,11 +1,9 @@
 // GuestBoot — starting a guest, and the table of the ones that are live.
 //
-// A Windows guest and a Linux guest from its own ISO both start through UEFI. The Alpine netboot
-// pieces here (the kernel command line, the fetched files) are what the helper VM boots from.
+// A Windows guest and a Linux guest from its own ISO both start through UEFI.
 //
-// Threading: Virtualization demands the main dispatch queue; all VZ work runs in
-// @MainActor boot(), while supportArtifacts is plain filesystem work so the
-// listener thread may call it.
+// Threading: Virtualization demands the main dispatch queue, so all VZ work
+// runs in @MainActor boot().
 import Darwin
 import Foundation
 import OpenVMCore
@@ -147,67 +145,10 @@ nonisolated enum GuestBootError: Error, CustomStringConvertible {
 }
 
 enum GuestBoot {
-    nonisolated static let cmdline =
-        "console=ttyAMA0,115200n8 console=hvc0 ip=dhcp modules=loop,squashfs,sd-mod,usb-storage,ext4 "
-        + "alpine_repo=https://dl-cdn.alpinelinux.org/alpine/v3.22/main " + "modloop=\(mirrorModloop)"
-
-    nonisolated static let mirrorModloop =
-        "https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/aarch64/netboot/modloop-virt"
-
-    /// The kernel command line of a netboot: Alpine from RAM, set up by the overlay.
-    nonisolated static func netbootCmdline(
-        artifactPort: UInt16, modloopPinned: Bool = false,
-        environment: [String: String] = ProcessInfo.processInfo.environment, payloadOverlay: Bool = false
-    ) -> String {
-        let url = environment["OPENVM_APKOVL_URL"] ?? ""
-        var result = cmdline
-        // The mirror's copy of the modloop is the fallback for a support directory from before it
-        // was pinned, and works only until Alpine's next kernel update.
-        if modloopPinned {
-            result = result.replacingOccurrences(
-                of: mirrorModloop, with: "http://192.168.64.1:\(artifactPort)/\(ArtifactReceiver.modloopName)"
-            )
-        }
-        // Without the overlay the guest is stock Alpine, with no job script. An explicit URL wins,
-        // which is how a test serves its own; otherwise the host serves the one in its payload.
-        if !url.isEmpty {
-            result += " apkovl=\(url)"
-        } else if payloadOverlay {
-            result += " apkovl=http://192.168.64.1:\(artifactPort)/\(GuestPayload.overlayName)"
-        }
-        return result
-    }
-
-    /// The modloop tools/build/fetch-linux.sh pinned with the kernel, if it did.
-    nonisolated static func pinnedModloop() -> URL? {
-        guard let kernel = supportArtifacts()?.kernel else { return nil }
-        let file = kernel.deletingLastPathComponent().appendingPathComponent(ArtifactReceiver.modloopName)
-        return FileManager.default.fileExists(atPath: file.path) ? file : nil
-    }
-
-    /// Where the helper VM's fetched files live: `OPENVM_SUPPORT`, else `~/openvm-support`.
-    nonisolated static func supportBase() -> URL {
-        let env = ProcessInfo.processInfo.environment["OPENVM_SUPPORT"] ?? ""
-        return env.isEmpty
-            ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("openvm-support")
-            : URL(fileURLWithPath: env)
-    }
-
-    /// The helper VM's kernel and initramfs, or nil when they are not fetched yet.
-    nonisolated static func supportArtifacts() -> (kernel: URL, initramfs: URL)? {
-        let dir = supportBase().appendingPathComponent("linux-arm64")
-        let kernel = dir.appendingPathComponent("vmlinuz")
-        let initramfs = dir.appendingPathComponent("initrd.gz")
-        guard FileManager.default.fileExists(atPath: kernel.path),
-            FileManager.default.fileExists(atPath: initramfs.path)
-        else { return nil }
-        return (kernel, initramfs)
-    }
-
     /// Starts a guest in its record's mode and returns the live machine.
         @MainActor
     static func boot(
-        cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String, artifactPort: UInt16,
+        cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String,
         timezone: String? = nil, bootMode: BootMode, variableStorePath: String? = nil,
         shares: [VmShare] = [], installMediaPath: String? = nil,
         machineIdentifier: Data? = nil, sharesClipboard: Bool = false, microphone: Bool = false,
@@ -229,7 +170,7 @@ enum GuestBoot {
             if #available(macOS 13.0, *) {
                 return try await bootWindows(
                     cpus: cpus, memoryMB: memoryMB, consoleURL: consoleURL, diskURL: diskURL, vmUUID: vmUUID,
-                    artifactPort: artifactPort, timezone: timezone, variableStorePath: variableStorePath,
+                    timezone: timezone, variableStorePath: variableStorePath,
                     shares: shares, installMediaPath: installMediaPath, machineIdentifier: machineIdentifier,
                     publish: publish)
             } else {
@@ -246,7 +187,7 @@ enum GuestBoot {
     @available(macOS 13.0, *)
     @MainActor
     static func bootWindows(
-        cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String, artifactPort: UInt16,
+        cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String,
         timezone: String? = nil, variableStorePath: String? = nil, shares: [VmShare] = [],
         installMediaPath: String? = nil, machineIdentifier: Data? = nil,
         publish: @MainActor (LiveGuest?) -> Void = { _ in }

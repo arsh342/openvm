@@ -79,11 +79,7 @@ struct CreateWizardView: View {
         case .openPage(let url): NSWorkspace.shared.open(url)
         case .downloadAgain: Task { await model.startDownload() }
         case .tryAgain:
-            if model.download != nil {
-                Task { await model.startDownload() }
-            } else {
-                Task { await model.fetchLinux() }
-            }
+            Task { await model.startDownload() }
         }
     }
 
@@ -115,7 +111,6 @@ struct CreateWizardView: View {
                     )
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
-                if model.os == .windows && !(model.host?.hostWimlib ?? false) { helperFiles }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, Self.pageSpace)
@@ -171,33 +166,6 @@ struct CreateWizardView: View {
                 failure: model.isoFailure ?? FailureMessage.of(code: nil, details: why),
                 detailsShown: $model.detailsShown,
                 act: act)
-        }
-    }
-
-    @ViewBuilder private var helperFiles: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("To prepare the Windows installer, openVM needs a small helper download on this Mac.")
-                .foregroundStyle(.secondary)
-            if model.host?.linuxReady == true || model.fetch == .done {
-                Label("The helper files are ready", systemImage: "checkmark.circle.fill").foregroundStyle(
-                    .green)
-            } else {
-                switch model.fetch {
-                case .running(let line):
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text(line).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                case .failed(let why):
-                    Label(why, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Try Again") { Task { await model.fetchLinux() } }
-                case .idle, .done:
-                    Button("Download Helper Files") { Task { await model.fetchLinux() } }
-                    Text("About 40 MB. It is used only while the installer is prepared.").font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
     }
 
@@ -351,10 +319,6 @@ struct CreateWizardView: View {
         guard let problem = model.problem else { return nil }
         if model.page == .source {
             if case .problem = model.iso { return nil }
-            switch model.fetch {
-            case .failed, .running: return nil
-            case .idle, .done: break
-            }
         }
         return problem
     }

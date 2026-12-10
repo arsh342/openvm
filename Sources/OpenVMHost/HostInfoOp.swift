@@ -73,7 +73,6 @@ nonisolated func hostInfoOp(_ r: VmRequest) throws -> Envelope {
         ("maxCpus", .uint(UInt64(limits.maxCpus))),
         ("maxMemoryMB", .uint(UInt64(limits.maxMemoryMB))),
         ("freeDiskMB", .uint(freeDiskMB(at: home))),
-        ("linuxReady", .bool(GuestBoot.supportArtifacts() != nil)),
         ("hostWimlib", .bool(wimlib != nil)),
     ])
 }

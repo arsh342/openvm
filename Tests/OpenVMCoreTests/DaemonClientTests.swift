@@ -143,13 +143,13 @@ extension VmSummaryTests {
     @Test func hostInfoDecodes() {
         let info = HostInfo(fields: [
             ("maxCpus", .uint(8)), ("maxMemoryMB", .uint(16384)), ("freeDiskMB", .uint(500_000)),
-            ("linuxReady", .bool(true)), ("hostWimlib", .bool(false)),
+            ("hostWimlib", .bool(false)),
         ])
-        #expect(info == HostInfo(maxCpus: 8, maxMemoryMB: 16384, freeDiskMB: 500_000, linuxReady: true, hostWimlib: false))
+        #expect(info == HostInfo(maxCpus: 8, maxMemoryMB: 16384, freeDiskMB: 500_000, hostWimlib: false))
     }
 
     @Test func aReplyMissingTheLimitsIsRejected() {
-        #expect(HostInfo(fields: [("linuxReady", .bool(true))]) == nil)
+        #expect(HostInfo(fields: [("hostWimlib", .bool(true))]) == nil)
     }
 }
 

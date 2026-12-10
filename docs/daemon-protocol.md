@@ -39,10 +39,10 @@ the daemon replies on the same id.
 | set    | `id`; `cpus`, `memoryMB`, `tz`, `boot-mode` (`windows` or `linux-iso`; refused for an Alpine record), `variable-store-path`, `clipboard-sync` (bool), `outbox` (bool), `printing` (bool), `linux-tools` (bool) (at least one) | updates the record. `cpus`, `memoryMB`, `boot-mode`, `variable-store-path` and `linux-tools` need a `stopped` VM (the tools ISO is attached at boot); `tz`, `clipboard-sync`, `outbox` and `printing` may change while it runs. `cpus` is 1 to 32 and no more than the Mac allows, `memoryMB` is 128 to what the Mac allows (see `host-info`); `tz` is an IANA zone name, applied to the guest at the next boot or resume) |
 | flow-log | `id` | the VM's flow log, oldest first: `entries`, each `{time, kind, count, name?, bytes?, reason?}`. Kinds: `clipboard-to-guest`, `clipboard-from-guest`, `file-to-guest`, `file-from-guest`, `print`, `refused`; a client shows a kind it does not know by name (`FlowLogLine`) |
 | flow-log-clear | `id` | empties the VM's flow log |
-| task-start | `kind` (`fetch-linux`, the helper VM's files; `windows-media`); for `windows-media` also `iso` (an absolute path to an existing `.iso` file) and `name` (1 to 64 letters, digits, `_` or `-`) | starts one of the host's fixed jobs and answers its `taskId`. The kinds are a closed list: nothing a client sends becomes part of a command. A kind that is already running is not started twice; the running task's id comes back instead, because two fetches write the same files |
+| task-start | `kind` (`windows-media`; `fetch-iso` downloads are the installer's own, below); for `windows-media` also `iso` (an absolute path to an existing `.iso` file) and `name` (1 to 64 letters, digits, `_` or `-`) | starts one of the host's fixed jobs and answers its `taskId`. The kinds are a closed list: nothing a client sends becomes part of a command. A kind that is already running is not started twice; the running task's id comes back instead, because two fetches write the same files |
 | task-status | `taskId` | answers `state` (`running`, `done`, `failed`, `cancelled`), `progress` (the last line the job wrote, including curl's progress bar) and, for a failure, `error` (how it ended, with the last lines of output). The last 20 finished tasks are kept |
 | task-cancel | `taskId` | stops a running task and everything it started (SIGTERM to its process group, SIGKILL after five seconds); answers `cancelled: false` for one that was not running |
-| host-info | (none) | answers `maxCpus` (at most 32), `maxMemoryMB`, `freeDiskMB` (where VMs live), `linuxReady` (the helper VM's files are fetched; the name is from when they also built Linux guests) and `hostWimlib` (`wimlib-imagex` is installed), so a client offers only choices that will work. Also `openvmctl host-info` |
+| host-info | (none) | answers `maxCpus` (at most 32), `maxMemoryMB`, `freeDiskMB` (where VMs live), `hostWimlib` (`wimlib-imagex` is installed), so a client offers only choices that will work. Also `openvmctl host-info` |
 | stop-all | (none) | stops every live guest at once, the way quitting the app does, and answers how many it stopped. A guest still booting is cancelled |
 | ping  | `id` (name or uuid)                         | host sends `echoRequest` over the guest's dedicated channel port and waits for the in-guest agent's `echoReply`; needs this daemon to hold the live guest |
 | clipboard-write | `id`, `text` (UTF-8 text) | sends host clipboard text to the guest agent |
@@ -153,7 +153,7 @@ created lazily on first write. Missing file = empty list. Real guest boots strea
 guest console to `<OPENVM_HOME>/<name>.console.log`.
 `OPENVM_HOME` override is what the smoke test uses for a hermetic run.
 
-## The payload and the helper VM's endpoint
+## The payload
 
 The files the host needs ship with the app, in `Contents/Resources/guest` (or in a directory named by
 `OPENVM_PAYLOAD`, or `.build/payload` under the current directory for a checkout that ran
@@ -161,17 +161,9 @@ The files the host needs ship with the app, in `Contents/Resources/guest` (or in
 fallback):
 
 ```
-guest/linux/openvm.apkovl.tar.gz   the overlay the helper VM boots with (its job script)
-guest/linux/fetch-linux.sh         what the fetch-linux task runs: the helper VM's Alpine kernel
-guest/linux/openvm-zboot           the kernel unpacker, prebuilt, so the Mac needs no C compiler
+guest/linux/tools.iso              the Linux guest-tools ISO (agent + installer)
 guest/windows/                     the media script, the Windows scripts and the prebuilt parts
 ```
-
-The helper VM (see below) fetches two fixed files from an HTTP endpoint the host opens for it on a
-port of its own, guest network only: `GET /modloop-virt` (the pinned Alpine modules) and
-`GET /openvm.apkovl.tar.gz` (the overlay from the payload). Both are public bytes. The host chooses
-the file; nothing a guest sends names one, and every other path and method is a 404.
-`OPENVM_APKOVL_URL`, if set, replaces the overlay's address on the helper's kernel command line.
 
 ## Windows media
 
@@ -186,9 +178,10 @@ answers `usable` (bool) and, when not usable, `problem`, a sentence for a person
 ISO, not ARM64 (an x64 ISO), carries `install.esd` instead of `install.wim`, or has no Windows
 image. It takes a second or two. A path that is not an acceptable ISO file is an error.
 
-The build uses `wimlib-imagex` on the Mac if there is one, because it is faster, and otherwise a
-helper VM (see `docs/windows-guests.md`), which needs its files fetched (`fetch-linux`). With neither, the
-task is refused and says which is missing.
+The build uses `wimlib-imagex` on the Mac if there is one, because it is faster. Otherwise the
+media script downloads a pinned copy itself (hash-checked against the pin in the script; wimlib
+is GPL, so openVM never ships it) and runs it natively. If neither is available, the build fails
+plainly saying so.
 
 ## Installer downloads
 

@@ -140,12 +140,11 @@ cp "$isomount/sources/install.wim" "$datavol/sources/install.wim"
 # install.cmd finds this volume by the tag, and writes its result and log here.
 echo "openvm-install-media" > "$datavol/openvm/media.tag"
 
-# --- wimlib: the Mac's own copy, a pinned runtime download, or the helper VM --
-# wimlib is GPLv3, so openVM ships none of it (see mk-guest-overlay.sh). When the
-# Mac has no wimlib, the pinned Homebrew bottle is downloaded once into the cache
-# (like virtio-win below), hash-checked against the pin, its install names
-# rewritten to @loader_path, and ad-hoc re-signed — the user's own copy, native
-# speed, no VM. The helper VM (OPENVM_WIM_EXEC) stays as the offline fallback.
+# --- wimlib: the Mac's own copy, or a pinned runtime download ------------------
+# wimlib is GPLv3, so openVM ships none of it. When the Mac has no wimlib, the
+# pinned Homebrew bottle is downloaded once into the cache (like virtio-win
+# below), hash-checked against the pin, its install names rewritten to
+# @loader_path, and ad-hoc re-signed — the user's own copy, native speed.
 # The cache stays put whatever throwaway home a test runs in (downloads are big).
 CACHE="${OPENVM_CACHE:-$HOME/.openvm/cache}"
 WIMLIB_VERSION="1.14.5_1"
@@ -194,9 +193,8 @@ elif command -v wimlib-imagex >/dev/null 2>&1; then
 elif downloaded_wimlib=$(fetch_downloaded_wimlib); then
     echo "mk-windows-media: using downloaded wimlib $WIMLIB_VERSION (cached in $WIMLIB_DIR)"
     WIM_PATH="$downloaded_wimlib:$PATH"
-    OPENVM_WIM_EXEC=""
-elif [ -z "${OPENVM_WIM_EXEC:-}" ]; then
-    echo "mk-windows-media: needs wimlib-imagex on this Mac (brew install wimlib), a download of wimlib $WIMLIB_VERSION, or a helper VM (OPENVM_WIM_EXEC)" >&2
+else
+    echo "mk-windows-media: needs wimlib-imagex on this Mac (brew install wimlib) or a download of wimlib $WIMLIB_VERSION" >&2
     exit 1
 fi
 VIRTIO_ISO="${OPENVM_VIRTIO_ISO:-$CACHE/virtio-win/virtio-win.iso}"
@@ -315,8 +313,8 @@ if [ "$DISPLAY_FIX_STAGED" = 1 ]; then
 fi
 # --- the wimlib steps ---------------------------------------------------------
 # Reading install.wim for the edition and language, and adding the payload to boot.wim, are done by
-# one script (wim-job.sh) that needs wimlib: run here if the Mac has it, otherwise in a helper VM
-# that gets wimlib from Alpine. Its inputs are staged in $job; the ISO is shared read-only.
+# one script (wim-job.sh) with the wimlib resolved above. Its inputs are staged in $job; the ISO
+# is shared read-only.
 if [ "${OPENVM_WIN_AUTOLOGON:-1}" = 0 ]; then
     no_logon='/@AUTOLOGON-BEGIN@/,/@AUTOLOGON-END@/d'
 else
@@ -327,13 +325,8 @@ LC_ALL=C sed -e "$no_logon" -e "s|@USER@|$WIN_USER|g" -e "s|@PASSWORD@|$WIN_PASS
     "$SCRIPTS/unattend.xml" > "$job/unattend.xml.in"
 cp "$SCRIPTS/winpeshl.ini" "$job/winpeshl.ini"
 cp "$WIM_JOB" "$job/job.sh"
-if [ -n "${OPENVM_WIM_EXEC:-}" ]; then
-    echo "mk-windows-media: building boot.wim in a helper VM"
-    "$OPENVM_WIM_EXEC" --wim-job "$job" "$isomount" || { echo "mk-windows-media: the helper VM job failed" >&2; exit 1; }
-else
-    echo "mk-windows-media: building boot.wim with wimlib on this Mac"
-    PATH="$WIM_PATH" sh "$job/job.sh" "$isomount" "$job" || { echo "mk-windows-media: the wimlib job failed" >&2; exit 1; }
-fi
+echo "mk-windows-media: building boot.wim with wimlib on this Mac"
+PATH="$WIM_PATH" sh "$job/job.sh" "$isomount" "$job" || { echo "mk-windows-media: the wimlib job failed" >&2; exit 1; }
 [ -f "$job/boot.wim" ] && [ -f "$job/result" ] || { echo "mk-windows-media: the job left no boot.wim" >&2; exit 1; }
 # The ramdisk image goes beside the BCD that names it: the BCD's device elements
 # are volume-relative, so \boot\boot.sdi and \sources\boot.wim share its volume.

@@ -78,7 +78,7 @@ attached tools ISO (below) gives them the same integration.
 - For Windows guests: Windows 11 for Arm, which you download from Microsoft (the app's
   Windows 11 tile opens the page). Nothing else to install — openVM builds the install
   media itself: it uses `wimlib` from Homebrew if the Mac has it, downloads a pinned copy
-  on first use if it does not, and otherwise falls back to a short-lived helper VM.
+  on first use if it does not.
   `zig` and `lld` are only needed to build openVM's payload from source.
 - For Linux guests: nothing for Ubuntu, Fedora Workstation or Kali Linux, which the app
   downloads; for any other distribution, its ARM64 (aarch64) ISO.

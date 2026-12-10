@@ -49,5 +49,4 @@ A guest is not trusted. Every value from a guest is checked before the host acts
 ## Boot
 
 * **Linux:** a plain UEFI machine with the distribution's ISO on a USB stick. The person runs the distribution's own installer in the VM window, then ejects the ISO (`GuestLinuxISO.swift`). There is no agent, so readiness is the firmware having the machine, and the clipboard, if turned on, goes through the framework's Spice agent.
-* **The helper VM:** a short-lived Alpine netboot guest that builds Windows media when the Mac has no wimlib (`WimHelperVM.swift`). It boots the kernel fetched by `fetch-linux` with the overlay from `tools/build/mk-guest-overlay.sh`, runs one job on two shared folders and powers off. It is not a VM anyone can create or open.
 * **Windows:** the firmware loads `tools/uefi/openvm-efi.c`, which provides a framebuffer and starts Windows Boot Manager. The first start runs an unattended install from media built by `tools/build/mk-windows-media.sh`.

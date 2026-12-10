@@ -68,7 +68,7 @@ struct GalleryModelTests {
 /// A file dropped or chosen in the gallery says what it is, and a usable one moves the wizard on.
 @MainActor
 struct WizardGalleryTests {
-    private func wizard(wimlib: Bool = true, linuxReady: Bool = true) async -> (
+    private func wizard(wimlib: Bool = true) async -> (
         CreateWizardModel, FakeTransport
     ) {
         let host = FakeTransport()
@@ -76,7 +76,7 @@ struct WizardGalleryTests {
             "host-info",
             with: [
                 ("maxCpus", .uint(8)), ("maxMemoryMB", .uint(16384)), ("freeDiskMB", .uint(500_000)),
-                ("linuxReady", .bool(linuxReady)), ("hostWimlib", .bool(wimlib)),
+                ("hostWimlib", .bool(wimlib)),
             ])
         let model = CreateWizardModel(transport: host, existingNames: [], pollInterval: .milliseconds(1))
         await model.load()
@@ -117,13 +117,14 @@ struct WizardGalleryTests {
         #expect(model.systemName == "Windows 11")
     }
 
-    /// Without wimlib or the helper files, Windows still has a download to do: the installer page offers it.
-    @Test func aWindowsFileStopsAtTheInstallerPageWhileTheHelperIsMissing() async {
-        let (model, host) = await wizard(wimlib: false, linuxReady: false)
+    /// Without wimlib on the Mac, Windows still proceeds: the media script downloads a
+    /// pinned wimlib itself, so no helper download blocks the wizard any more.
+    @Test func aWindowsFileWithoutWimlibStillGoesToTheSizes() async {
+        let (model, host) = await wizard(wimlib: false)
         host.respond("installer-identify", with: [("kind", .text("windows")), ("usable", .bool(true))])
         await model.useInstaller("/x/Win.iso")
-        #expect(model.page == .source)
-        #expect(model.problem != nil)
+        #expect(model.page == .resources)
+        #expect(model.problem == nil)
     }
 
     @Test func aFileForIntelStaysOnTheGalleryWithPlainWords() async {

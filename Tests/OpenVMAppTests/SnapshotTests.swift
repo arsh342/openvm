@@ -301,14 +301,14 @@ extension SnapshotTests {
 }
 
 extension SnapshotTests {
-    private func wizardModel(_ host: FakeTransport = FakeTransport(), linuxReady: Bool = true) async
+    private func wizardModel(_ host: FakeTransport = FakeTransport()) async
         -> CreateWizardModel
     {
         host.respond(
             "host-info",
             with: [
                 ("maxCpus", .uint(8)), ("maxMemoryMB", .uint(16384)), ("freeDiskMB", .uint(500_000)),
-                ("linuxReady", .bool(linuxReady)), ("hostWimlib", .bool(false)),
+                ("hostWimlib", .bool(false)),
             ])
         if !host.answers("linux-iso-check") {
             host.respond("linux-iso-check", with: [("usable", .bool(true))])
@@ -448,7 +448,7 @@ extension SnapshotTests {
                     )
                 ),
             ])
-        let model = await wizardModel(host, linuxReady: false)
+        let model = await wizardModel(host)
         model.os = .windows
         model.next()
         await model.chooseISO("/Users/me/Downloads/Win11_x64.iso")

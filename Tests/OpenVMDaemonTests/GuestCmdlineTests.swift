@@ -5,49 +5,6 @@ import Testing
 
 @testable import OpenVMHost
 
-/// The helper VM is the only netboot left: Alpine from RAM, with the overlay that carries its job.
-@Suite struct NetbootCmdlineTests {
-    private let served = "apkovl=http://192.168.64.1:8124/openvm.apkovl.tar.gz"
-
-    @Test func netbootUsesThePinnedModloop() {
-        let line = GuestBoot.netbootCmdline(artifactPort: 8124, modloopPinned: true, environment: [:])
-        #expect(line.contains("modloop=http://192.168.64.1:8124/modloop-virt"))
-        #expect(!line.contains("releases/aarch64/netboot/modloop-virt"))
-    }
-
-    @Test func withoutAPinnedCopyTheMirrorIsTheFallback() {
-        let line = GuestBoot.netbootCmdline(artifactPort: 8124, modloopPinned: false, environment: [:])
-        #expect(line.contains("modloop=\(GuestBoot.mirrorModloop)"))
-    }
-
-    @Test func thePayloadOverlayIsServedByTheHost() {
-        let line = GuestBoot.netbootCmdline(artifactPort: 8124, environment: [:], payloadOverlay: true)
-        #expect(line.contains(served))
-    }
-
-    @Test func noPayloadMeansNoOverlayArgument() {
-        let line = GuestBoot.netbootCmdline(artifactPort: 8124, environment: [:], payloadOverlay: false)
-        #expect(!line.contains("apkovl="))
-    }
-
-    /// A test serves its own overlay and sets this; it must keep working.
-    @Test func envOverlayWins() {
-        let line = GuestBoot.netbootCmdline(
-            artifactPort: 8124, environment: ["OPENVM_APKOVL_URL": "http://example.test/o.tar.gz"],
-            payloadOverlay: true)
-        #expect(line.contains("apkovl=http://example.test/o.tar.gz"))
-        #expect(!line.contains(served))
-    }
-
-    /// Nothing is installed from a netboot any more, so nothing asks a guest to install or upload.
-    @Test func noInstallArgumentsAreLeft() {
-        let line = GuestBoot.netbootCmdline(artifactPort: 8124, modloopPinned: true, environment: [:], payloadOverlay: true)
-        for gone in ["openvm.install", "openvm.uuid", "openvm.artifact-token", "root=/dev"] {
-            #expect(!line.contains(gone), "\(gone)")
-        }
-    }
-}
-
 /// What a guest installed from its own ISO needs from the host.
 @Suite struct LinuxISOHostTests {
     private func iso(_ bytes: String) throws -> URL {

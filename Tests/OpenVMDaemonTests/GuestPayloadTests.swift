@@ -5,13 +5,10 @@ import Testing
 @testable import OpenVMHost
 
 struct GuestPayloadTests {
-    private func makePayload(overlay: Bool = true) throws -> URL {
+    private func makePayload() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("payload-\(UUID().uuidString)")
         try FileManager.default.createDirectory(
             at: root.appendingPathComponent("linux"), withIntermediateDirectories: true)
-        if overlay {
-            try Data("overlay".utf8).write(to: root.appendingPathComponent("linux/openvm.apkovl.tar.gz"))
-        }
         return root
     }
 
@@ -36,15 +33,4 @@ struct GuestPayloadTests {
         #expect(GuestPayload.root(environment: ["OPENVM_PAYLOAD": "/no/such/dir"], bundleResources: nil) == nil)
     }
 
-    @Test func theOverlayIsOnlyOfferedWhenItIsThere() throws {
-        let with = try makePayload()
-        let without = try makePayload(overlay: false)
-        defer {
-            try? FileManager.default.removeItem(at: with)
-            try? FileManager.default.removeItem(at: without)
-        }
-        #expect(GuestPayload.overlay(in: with) == with.appendingPathComponent("linux/openvm.apkovl.tar.gz"))
-        #expect(GuestPayload.overlay(in: without) == nil)
-        #expect(GuestPayload.overlay(in: nil) == nil)
-    }
 }

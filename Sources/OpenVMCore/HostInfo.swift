@@ -6,17 +6,13 @@ public nonisolated struct HostInfo: Sendable, Equatable {
     public let maxCpus: Int
     public let maxMemoryMB: Int
     public let freeDiskMB: UInt64
-    /// The helper VM's files have been fetched. The key keeps its first name, from when they were also
-    /// what a Linux guest was built from.
-    public let linuxReady: Bool
     /// The Mac has `wimlib-imagex`, which building Windows media prefers.
     public let hostWimlib: Bool
 
-    public init(maxCpus: Int, maxMemoryMB: Int, freeDiskMB: UInt64, linuxReady: Bool, hostWimlib: Bool) {
+    public init(maxCpus: Int, maxMemoryMB: Int, freeDiskMB: UInt64, hostWimlib: Bool) {
         self.maxCpus = maxCpus
         self.maxMemoryMB = maxMemoryMB
         self.freeDiskMB = freeDiskMB
-        self.linuxReady = linuxReady
         self.hostWimlib = hostWimlib
     }
 
@@ -32,7 +28,7 @@ public nonisolated struct HostInfo: Sendable, Equatable {
         guard let cpus = number("maxCpus"), let memory = number("maxMemoryMB") else { return nil }
         self.init(
             maxCpus: Int(cpus), maxMemoryMB: Int(memory), freeDiskMB: number("freeDiskMB") ?? 0,
-            linuxReady: flag("linuxReady"), hostWimlib: flag("hostWimlib"))
+            hostWimlib: flag("hostWimlib"))
     }
 }
 

@@ -27,7 +27,6 @@ struct HostInfoTests {
         #expect((uint("maxCpus") ?? 0) <= 32)
         #expect((uint("maxMemoryMB") ?? 0) >= 1024)
         #expect(uint("freeDiskMB") != nil)
-        #expect(flag("linuxReady") != nil)
         #expect(flag("hostWimlib") != nil)
     }
 

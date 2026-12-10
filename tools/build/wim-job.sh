@@ -1,7 +1,7 @@
 #!/bin/sh
-# wim-job.sh — every wimlib step of building Windows media, in one script that runs wherever
-# wimlib is: on the Mac (if it has wimlib-imagex), or inside the helper VM, where Alpine
-# provides it. See docs/windows-guests.md.
+# wim-job.sh — every wimlib step of building Windows media, in one script that runs on
+# the Mac with its wimlib-imagex (its own, or the pinned copy mk-windows-media.sh
+# downloads). See docs/windows-guests.md.
 #
 #   usage: wim-job.sh <iso-root> <job-dir>
 #

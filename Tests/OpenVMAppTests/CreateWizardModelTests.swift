@@ -24,11 +24,11 @@ private actor Gate {
 @MainActor
 struct CreateWizardModelTests {
     private func hostInfo(
-        linuxReady: Bool = true, wimlib: Bool = true, freeMB: UInt64 = 500_000
+        wimlib: Bool = true, freeMB: UInt64 = 500_000
     ) -> [(key: String, value: CBOR)] {
         [
             ("maxCpus", .uint(8)), ("maxMemoryMB", .uint(16384)), ("freeDiskMB", .uint(freeMB)),
-            ("linuxReady", .bool(linuxReady)), ("hostWimlib", .bool(wimlib)),
+            ("hostWimlib", .bool(wimlib)),
         ]
     }
 
@@ -197,46 +197,18 @@ struct CreateWizardModelTests {
         #expect(model.page == .resources)
     }
 
-    /// With no wimlib on the Mac the helper VM builds the media, and it needs its files fetched.
-    @Test func windowsWithoutWimlibOrTheHelperFilesNeedsThemFirst() async {
+    /// With no wimlib on the Mac the media script downloads a pinned copy itself,
+    /// so the wizard no longer blocks on any helper download.
+    @Test func windowsWithoutWimlibStillProceeds() async {
         let host = FakeTransport()
         host.respond("windows-iso-check", with: [("usable", .bool(true))])
-        let (model, _) = await wizard(host: host, info: hostInfo(linuxReady: false, wimlib: false))
+        let (model, _) = await wizard(host: host, info: hostInfo(wimlib: false))
         model.os = .windows
         model.next()
         await model.chooseISO("/Users/me/Win.iso")
-        #expect(model.problem?.contains("helper download") == true)
-        model.next()
-        #expect(model.page == .source)
-        host.respond("task-start", with: [("taskId", .text("f1"))])
-        host.respond("task-status", with: [("state", .text("done")), ("progress", .text(""))])
-        host.respond("host-info", with: hostInfo(linuxReady: true, wimlib: false))
-        await model.fetchLinux()
-        #expect(model.fetch == .done)
         #expect(model.problem == nil)
-    }
-
-    @Test func aFailedDownloadSaysWhy() async {
-        let host = FakeTransport()
-        host.respond("windows-iso-check", with: [("usable", .bool(true))])
-        let (model, _) = await wizard(host: host, info: hostInfo(linuxReady: false, wimlib: false))
-        model.os = .windows
         model.next()
-        await model.chooseISO("/Users/me/Win.iso")
-        host.respond("task-start", with: [("taskId", .text("f1"))])
-        host.respond(
-            "task-status",
-            with: [
-                ("state", .text("failed")), ("progress", .text("curl: (6) Could not resolve host")),
-                ("error", .text("exited with status 1: curl: (6) Could not resolve host")),
-            ])
-        await model.fetchLinux()
-        guard case .failed(let why) = model.fetch else {
-            Issue.record("expected a failure, got \(model.fetch)")
-            return
-        }
-        #expect(why.contains("Could not resolve host"))
-        #expect(model.problem != nil)  // still cannot go on
+        #expect(model.page == .resources)
     }
 
     // MARK: running

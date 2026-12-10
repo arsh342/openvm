@@ -4,9 +4,6 @@
 import AppKit
 import OpenVMHost
 
-// A helper job (a child of some host) runs and exits: no window, no Dock icon, no host.
-OpenVMHost.runJobCommandIfRequested(CommandLine.arguments)
-
 let app = NSApplication.shared
 let appDelegate = AppDelegate()
 app.delegate = appDelegate

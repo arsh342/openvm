@@ -106,9 +106,7 @@ below build against the Xcode Swift 6 SDK in use and the package declares
 | API | Role | Call site / note |
 |---|---|---|
 | `VZVirtualMachineConfiguration` | root config | `GuestBoot.boot`; validated via `try config.validate()` before any device is created |
-| `VZLinuxBootLoader` | kernel direct boot | `WimHelperVM.run` only — `kernelURL` + `initialRamdiskURL` + `commandLine`; the helper VM |
-| cmdline contract | boot policy | `GuestBoot.netbootCmdline`: Alpine netboot with the pinned modloop and `apkovl=<url>`, plus `openvm.job=wim` |
-| `VZVirtioConsoleDeviceSerialPortConfiguration` + `VZFileSerialPortAttachment` | serial console → `<name>.console.log` | `append: false`; written by the framework. The host reads only the helper VM's console, its last 600 characters, as text for an error message |
+| `VZVirtioConsoleDeviceSerialPortConfiguration` + `VZFileSerialPortAttachment` | serial console → `<name>.console.log` | `append: false`; written by the framework |
 | `VZVirtioNetworkDeviceConfiguration` + `VZNATNetworkDeviceAttachment` | guest NIC | one NIC, vmnet NAT |
 | `VZVirtioSocketDeviceConfiguration` + `VZVirtioSocketDevice.connect(toPort:)` | the guest channel | daemon↔agent OVMC rides vsock port 52; deliberate substitution for a virtio-console channel (see source comment: FileHandle-attached serial ports never activate) |
 | `VZDiskImageStorageDeviceAttachment` + `VZVirtioBlockDeviceConfiguration` | raw sparse disk guest block device | `readOnly: false`; requires the disk already truncated to size (create does this) |

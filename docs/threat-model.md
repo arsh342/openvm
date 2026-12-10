@@ -69,8 +69,6 @@ messages.
 | Guest writes into a shared folder | guest → host | virtio-fs | the framework, within the shared folder | — | share added and removed | remove the share |
 | Sound out | guest → host | framework virtio-sound | — | — | no | — |
 | Microphone (Linux) | host → guest | framework virtio-sound input, `HostAudio.device(input:)` | at start: `DeviceGrant` (the app's own process, a Linux guest, the switch on); macOS's own permission and indicator | `DeviceGrantTests`, `CallerTests`, `MicrophoneSettingTests` | given at start, and refusals | next start |
-| Helper VM artifact port | guest → host | TCP 8124 while a helper-VM job runs | peer address in 192.168.64.0/24; two fixed public files; nothing a guest sends names a file | `ArtifactReceiverTests` | no | — |
-| Helper VM output | guest → host | virtio-fs | `interpretJobStatus`; the console's last 600 characters are shown as text only | `WimHelperVMTests` | no | — |
 | Control socket | local program → host | Unix socket, mode 0755 in a 0700 folder | `Caller.of` for devices; the folder for other accounts | `CallerTests`, `HostLockTests` | device refusals | — |
 
 ## The checklist (spec chapter 13 §14)
@@ -93,8 +91,6 @@ messages.
 * **What a guest keeps after the host moves a file.** If the framework's virtio-fs keeps a guest's open handle on
   a file after the host renames it, the guest could still write to it. The second check in `OutboxIntake.place`
   catches a change made before it runs; not after. This has not been measured.
-* **The helper VM's artifact port listens on every interface** and filters by the peer's address. It serves only
-  two public files with fixed names, so it was kept.
 
 ## Changing this file
 

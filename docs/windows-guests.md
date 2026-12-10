@@ -213,14 +213,13 @@ app cannot assume a Mac has, and handles each:
 * **wimlib** does four things: read the Windows edition and language out of `install.wim`, and add
   the WinPE payload to `boot.wim`. They are one script, `tools/build/wim-job.sh`, because they
   depend on each other's results. It runs on the Mac when the Mac has `wimlib-imagex`
-  (`OPENVM_WIMLIB`), and otherwise in a **helper VM**.
-* **The helper VM** is a short-lived Alpine guest (`openvm.job=wim` on its kernel command line).
-  wimlib is GPL, so openVM never ships it: the guest installs it from Alpine's *community*
-  repository (it is not in `main`; 1.14.4, 466 KiB) each time, then runs the job script on two
-  shared folders, the job folder (read-write) and the mounted ISO (read-only), writes `ok` or
-  `error: …` to `status` in the job folder, and powers off. Nothing is installed on the Mac.
-  `openvmd --wim-job <job-dir> <iso-root>` (and the app binary) runs one; it takes no host lock
-  and its own artifact port, so it works beside a running host.
+  (`OPENVM_WIMLIB`); otherwise a pinned copy is downloaded at media-build time (below).
+* **Downloaded wimlib.** wimlib is GPL, so openVM never ships it. When the Mac has none, the
+  media script downloads the pinned Homebrew bottle (1.14.5_1, the arm64_sonoma build — the
+  oldest supported macOS), checks it against the hard-coded SHA-256, rewrites its install
+  names to `@loader_path`, ad-hoc re-signs it, and caches it under `~/.openvm/cache/wimlib`.
+  Verified end-to-end with no Homebrew wimlib on PATH: the full media build completes with
+  the downloaded copy, at native speed (the former Alpine helper VM is removed).
 
 **Measured** with the real Windows 11 ARM64 ISO (26300, en-GB) on an M-series Mac, with the
 download cache warm:
@@ -228,11 +227,11 @@ download cache warm:
 | wimlib from | total time | edition | `boot.wim` |
 |---|---|---|---|
 | the Mac (Homebrew) | 35 s | image 3, en-GB | 642,851,057 bytes |
-| the helper VM | 43 s | image 3, en-GB | 642,851,579 bytes |
+| the (removed) helper VM | 43 s | image 3, en-GB | 642,851,579 bytes |
 
 The two `boot.wim` files hold the same 63 files under `/openvm`, and `unattend.xml`,
 `image-index.txt` and `winpeshl.ini` are byte-identical; the 522-byte size difference is wimlib's
-own metadata. The helper's job itself takes about 15 seconds; the rest is copying the ISO's files.
+own metadata. The wimlib job itself takes about 15 seconds; the rest is copying the ISO's files.
 
 **Checking the ISO first.** `windows-iso-check` mounts the ISO and reads file names only, so a
 wrong download (an x64 ISO, a Linux ISO, an ISO with `install.esd`) is refused in about a second,

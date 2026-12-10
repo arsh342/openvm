@@ -101,7 +101,7 @@ case "list":
         exit(2)
     }
 case "task":
-    // Long jobs the host runs, from a fixed list: openvmctl task start fetch-linux
+    // Long jobs the host runs, from a fixed list (windows-media and fetch-iso):
     if argv.count >= 3, argv[1] == "start" {
         requestOp = "task-start"
         args.append(("kind", .text(argv[2])))

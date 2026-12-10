@@ -11,7 +11,6 @@ let usage = """
       openvmctl stop <name|uuid> [--no-wait]
       openvmctl stop-all
       openvmctl host-info
-      openvmctl task start fetch-linux        (the helper VM that builds Windows media without wimlib)
       openvmctl task start windows-media --iso <file.iso> --name <name>
       openvmctl windows-iso check <file.iso>
       openvmctl linux-iso check <file.iso>

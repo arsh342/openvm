@@ -1,4 +1,4 @@
-// Long jobs the host runs for a client (fetching the helper VM's files, building Windows media): a
+// Long jobs the host runs for a client (building Windows media): a
 // fixed list, never a command a client names, with progress and a way to stop them.
 import Darwin
 import Foundation
@@ -106,32 +106,9 @@ nonisolated struct HostTasksTests {
 
     // MARK: the fixed list of jobs
 
-    private func payload(withFetchScript: Bool, zboot: Bool = true) throws -> URL {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tp-\(UUID().uuidString)")
-        let linux = root.appendingPathComponent("linux")
-        try FileManager.default.createDirectory(at: linux, withIntermediateDirectories: true)
-        if withFetchScript { try Data("#!/bin/sh\n".utf8).write(to: linux.appendingPathComponent("fetch-linux.sh")) }
-        if zboot { try Data().write(to: linux.appendingPathComponent("openvm-zboot")) }
-        return root
-    }
-
-    @Test func fetchLinuxIsAFixedCommand() throws {
-        let root = try payload(withFetchScript: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let support = URL(fileURLWithPath: "/tmp/support-test")
-        guard case .success(let plan) = HostTasks.plan(kind: "fetch-linux", payload: root, support: support) else {
-            Issue.record("expected a plan")
-            return
-        }
-        #expect(plan.executable == "/bin/sh")
-        #expect(plan.arguments == [root.appendingPathComponent("linux/fetch-linux.sh").path])
-        #expect(plan.environment["OPENVM_SUPPORT"] == "/tmp/support-test")
-        #expect(plan.environment["OPENVM_ZBOOT"] == root.appendingPathComponent("linux/openvm-zboot").path)
-    }
-
     @Test func aKindOutsideTheListIsRefused() {
         for kind in ["rm -rf /", "fetch-linux; id", "", "FETCH-LINUX", "../fetch-linux", "windows-shell"] {
-            guard case .failure(let error) = HostTasks.plan(kind: kind, payload: nil, support: nil) else {
+            guard case .failure(let error) = HostTasks.plan(kind: kind, payload: nil) else {
                 Issue.record("\(kind) was accepted")
                 continue
             }
@@ -140,18 +117,19 @@ nonisolated struct HostTasksTests {
     }
 
     @Test func aBuildWithoutAPayloadSaysSo() throws {
-        guard case .failure(let none) = HostTasks.plan(kind: "fetch-linux", payload: nil, support: nil) else {
+        guard case .failure(let none) = HostTasks.plan(kind: "windows-media", payload: nil) else {
             Issue.record("expected a refusal")
             return
         }
         #expect(none.description.contains("payload"))
-        let empty = try payload(withFetchScript: false)
+        let empty = FileManager.default.temporaryDirectory.appendingPathComponent("tp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: empty) }
-        guard case .failure(let missing) = HostTasks.plan(kind: "fetch-linux", payload: empty, support: nil) else {
+        guard case .failure(let missing) = HostTasks.plan(kind: "windows-media", payload: empty) else {
             Issue.record("expected a refusal")
             return
         }
-        #expect(missing.description.contains("fetch-linux.sh"))
+        #expect(missing.description.contains("Windows part"))
     }
 }
 
@@ -280,15 +258,13 @@ extension HostTasksTests {
 
     private func mediaPlan(
         _ f: Fixture, name: String = "win", iso: String? = nil, wimlib: String? = "/opt/homebrew/bin/wimlib-imagex",
-        helper: String? = nil, helperReady: Bool = false, displayFixed: Bool = false
+        displayFixed: Bool = false
     ) -> Result<TaskPlan, TaskError> {
         var arguments: [String: String] = ["iso": iso ?? f.iso.path, "name": name]
         if displayFixed { arguments["display-fixed"] = "yes" }
         return HostTasks.plan(
-            kind: "windows-media", payload: f.payload, support: nil,
-            inputs: TaskInputs(
-                arguments: arguments, home: f.home, wimlib: wimlib, helper: helper,
-                helperReady: helperReady))
+            kind: "windows-media", payload: f.payload,
+            inputs: TaskInputs(arguments: arguments, home: f.home, wimlib: wimlib))
     }
 
     @Test func aFixedDisplayDriverReachesTheMediaScript() throws {
@@ -324,38 +300,15 @@ extension HostTasksTests {
         #expect(plan.environment["OPENVM_CACHE"] == f.home.appendingPathComponent("cache").path)
     }
 
-    @Test func withoutWimlibTheHelperIsUsed() throws {
+    /// Without the Mac's wimlib, the media script downloads a pinned copy itself,
+    /// so the plan runs with no wimlib env set.
+    @Test func withoutWimlibTheDownloadPathStillRuns() throws {
         let f = try fixture()
         defer { f.cleanup() }
-        guard case .success(let plan) = mediaPlan(f, wimlib: nil, helper: "/Applications/openvm.app/Contents/MacOS/openvm", helperReady: true) else {
-            Issue.record("expected a plan")
-            return
-        }
-        #expect(plan.environment["OPENVM_WIM_EXEC"] == "/Applications/openvm.app/Contents/MacOS/openvm")
-        #expect(plan.environment["OPENVM_WIMLIB"] == nil)
-    }
-
-    @Test func withoutWimlibOrAHelperItSaysWhat() throws {
-        let f = try fixture()
-        defer { f.cleanup() }
-        guard case .failure(let none) = mediaPlan(f, wimlib: nil, helper: nil) else {
-            Issue.record("expected a refusal")
-            return
-        }
-        #expect(none.description.contains("wimlib"))
-    }
-
-    /// Without the Mac's wimlib and without the helper's files, the media script downloads
-    /// a pinned wimlib itself — so the plan runs with neither env set (the helper, when
-    /// ready, is only the script's fallback and is passed along for that).
-    @Test func withoutHelperFilesTheDownloadPathStillRuns() throws {
-        let f = try fixture()
-        defer { f.cleanup() }
-        guard case .success(let plan) = mediaPlan(f, wimlib: nil, helper: "/x/openvm", helperReady: false) else {
+        guard case .success(let plan) = mediaPlan(f, wimlib: nil) else {
             Issue.record("expected the download path to be planned")
             return
         }
-        #expect(plan.environment["OPENVM_WIM_EXEC"] == nil)
         #expect(plan.environment["OPENVM_WIMLIB"] == nil)
     }
 
@@ -409,7 +362,7 @@ extension HostTasksTests {
         let f = try fixtureForCache()
         defer { f.cleanup() }
         guard case .success(let plan) = HostTasks.plan(
-            kind: "windows-media", payload: f.payload, support: nil,
+            kind: "windows-media", payload: f.payload,
             inputs: TaskInputs(arguments: ["iso": f.iso.path, "name": "w"], home: f.home, wimlib: "/x/wimlib-imagex"))
         else {
             Issue.record("expected a plan")
@@ -504,7 +457,7 @@ extension HostTasksTests {
         var arguments = ["iso": iso.path, "name": "win"]
         arguments.merge(extra) { $1 }
         return HostTasks.plan(
-            kind: "windows-media", payload: payload, support: nil,
+            kind: "windows-media", payload: payload,
             inputs: TaskInputs(arguments: arguments, home: root, wimlib: "/opt/homebrew/bin/wimlib-imagex"))
     }
 

@@ -22,12 +22,6 @@ final class CreateWizardModel: ObservableObject {
         case none, checking, usable
         case problem(String)
     }
-    enum FetchState: Equatable {
-        case idle
-        case running(String)
-        case done
-        case failed(String)
-    }
     enum StepState: Equatable { case pending, running, done }
 
     struct Step: Equatable, Identifiable {
@@ -88,7 +82,6 @@ final class CreateWizardModel: ObservableObject {
     @Published var detailsShown = false
     /// The installer this VM is waiting for, when it was chosen from a download tile.
     @Published private(set) var download: Download?
-    @Published private(set) var fetch: FetchState = .idle
     @Published private(set) var host: HostInfo?
     @Published private(set) var steps: [Step] = []
     /// The last line of whatever long job is running (a download, a media build).
@@ -355,51 +348,12 @@ final class CreateWizardModel: ObservableObject {
         return Self.systemName(forFile: isoPath)
     }
 
-    /// Fetches the helper VM's files, with progress. Windows needs them when the Mac has no wimlib,
-    /// because the helper VM builds the media then.
-    func fetchLinux() async {
-        if case .running = fetch { return }
-        fetch = .running("Starting…")
-        do {
-            let started = try await transport.send("task-start", [("kind", .text("fetch-linux"))])
-            guard case .text(let id)? = DaemonClient.field(started, "taskId") else {
-                fetch = .failed("The host did not start the download.")
-                return
-            }
-            while true {
-                let status = try await transport.send("task-status", [("taskId", .text(id))])
-                let line = text(status, "progress")
-                switch text(status, "state") {
-                case "done":
-                    host = (try? await transport.hostInfo()) ?? host
-                    fetch = .done
-                    return
-                case "failed":
-                    let why = text(status, "error")
-                    fetch = .failed(why.isEmpty ? line : why)
-                    return
-                case "cancelled":
-                    fetch = .failed("The download was cancelled.")
-                    return
-                default:
-                    fetch = .running(line.isEmpty ? "Downloading…" : line)
-                }
-                try await Task.sleep(for: pollInterval)
-            }
-        } catch {
-            fetch = .failed("\(error)")
-        }
-    }
-
     private func text(_ fields: [(key: String, value: CBOR)], _ key: String) -> String {
         if case .text(let value)? = DaemonClient.field(fields, key) { return value }
         return ""
     }
 
     // MARK: what each page needs
-
-    /// The helper VM's files: it builds the Windows installer when the Mac has no wimlib.
-    private var haveHelperFiles: Bool { host?.linuxReady == true || fetch == .done }
 
     /// Why Next is blocked on this page, or nil when it is not.
     var problem: String? {
@@ -410,14 +364,6 @@ final class CreateWizardModel: ObservableObject {
             return WindowsAccount.nameProblem(accountName)
                 ?? WindowsAccount.passwordProblem(accountPassword, confirm: accountConfirm)
         default: return nil
-        }
-    }
-
-    private var downloadProblem: String? {
-        switch fetch {
-        case .running(let line): return line
-        case .failed(let why): return why
-        case .idle, .done: return nil
         }
     }
 
@@ -436,11 +382,6 @@ final class CreateWizardModel: ObservableObject {
             case .checking: return "Checking the file…"
             case .problem(let why): return why
             case .usable: break
-            }
-            // The media needs wimlib: the Mac's own, or the helper VM's.
-            if host?.hostWimlib != true && !haveHelperFiles {
-                return downloadProblem
-                    ?? "Windows setup needs a small helper download on this Mac, because it carries the tool that prepares the installer. Download it to continue."
             }
             return nil
         }
