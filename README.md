@@ -88,6 +88,8 @@ attached tools ISO (below) gives them the same integration.
 ### Build and run the app
 
 ```sh
+git clone https://github.com/arsh342/openvm.git
+cd openvm
 make app
 open .build/openvm.app
 ```
@@ -350,31 +352,51 @@ the seam without a per-VM switch checked on the host. See
 
 ## Development
 
-```sh
-make check                                       # build, Swift tests, guest-agent tests, conformance
-make app                                         # build .build/openvm.app (payload included)
-make payload                                     # rebuild .build/payload only
-tools/test/daemon-smoke.sh                       # daemon + CLI smoke, no guest, seconds
-make windows-smoke ISO=<windows-iso>             # real Windows install smoke, about 30 minutes
-```
+| Command | Description |
+| --- | --- |
+| `make check` | Build, Swift tests, guest-agent tests, conformance (about a minute) |
+| `make app` | Build `.build/openvm.app`, payload included |
+| `make payload` | Rebuild `.build/payload` only |
+| `make format` | Format the Swift sources |
+| `tools/test/daemon-smoke.sh` | Daemon + CLI smoke, no guest (seconds) |
+| `make windows-smoke ISO=<windows-iso>` | Real Windows install smoke (about 30 minutes) |
 
 See [docs/testing.md](docs/testing.md) for what each one covers.
 
 ```
-Sources/OpenVMCore/       wire protocol, VM registry, shared rules
-Sources/OpenVMWindows/    the Windows VM configuration
-Sources/OpenVMHost/       the host library: VM lifecycle and host-side features
-Sources/OpenVMApp/        the app: VM windows, library, wizard, menu bar
-Sources/openvmd/          a headless host, for scripts and the smokes
-Sources/openvmctl/        the command-line client
-Sources/openvm-mockguest/ a guest stand-in for tests
-Tests/                    Swift tests
-tools/build/              fetching guest parts, building agents and install media
-tools/test/               C agent tests and the real-guest smokes
-tools/guest/              the guest agents and the shared wire codec
-tools/uefi/               the boot chain Windows guests start from
-tools/windows/            install and first-boot scripts for Windows guests
-docs/                     protocol, VM config and Windows guest notes
+openvm/
+├── Package.swift            Swift package manifest (targets, platforms)
+├── Makefile                 build / test / app / payload entry points
+├── README.md · CHANGELOG.md · CONTRIBUTING.md · SECURITY.md · LICENSE
+│
+├── Sources/
+│   ├── OpenVMCore/          wire protocol (OVMC/CBOR), VM registry, shared rules
+│   ├── OpenVMHost/          host library — VM lifecycle, guest channel, features
+│   ├── OpenVMWindows/       Windows guest Virtualization.framework configuration
+│   ├── OpenVMApp/           the app — VM windows, library, wizard, menu bar
+│   ├── openvmd/             headless host (daemon entry point)
+│   ├── openvmctl/           command-line client
+│   └── openvm-mockguest/    guest stand-in for tests
+│
+├── Tests/
+│   ├── OpenVMCoreTests/     protocol, registry and policy tests
+│   ├── OpenVMDaemonTests/   host, tasks and download tests
+│   └── OpenVMAppTests/      app model tests + UI snapshots
+│
+├── tools/
+│   ├── build/               payload, install-media, agent and icon builders
+│   ├── guest/               guest agents (C), Linux tools installer, shared codec
+│   ├── uefi/                Windows boot chainloader + framebuffer driver
+│   ├── windows/             in-guest install / first-boot scripts
+│   └── test/                C agent tests, conformance, daemon/Windows smokes
+│
+└── docs/
+    ├── architecture.md · daemon-protocol.md · guest-protocol.md   design contracts
+    ├── vm-records.md · windows-guests.md · gui-notes.md           records and notes
+    ├── threat-model.md · testing.md · manual-checks.md            security + acceptance
+    ├── evidence/            dated smoke and manual-check evidence
+    ├── images/              screenshots used in the docs
+    └── patches/             upstream driver patches (viogpudo mode-change)
 ```
 
 ## Documentation
