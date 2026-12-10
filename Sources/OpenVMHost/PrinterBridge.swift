@@ -77,15 +77,14 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         var state = vms[record.uuid].flatMap { $0.boot == boot ? $0 : nil } ?? VMState(boot: boot)
         defer { vms[record.uuid] = state }
         guard Date() >= state.retryAt else { return }
+        let plan = Self.plan(host: host, printsJobs: record.printsJobs)
         do {
-            if state.published != host {
-                guard try publish(host, to: guest) else { return }
-                state.published = host
-                note("openvmd: \(record.name): published \(host.printers.count) printer(s)")
+            if state.published != plan.publish {
+                guard try publish(plan.publish, to: guest) else { return }
+                state.published = plan.publish
+                note("openvmd: \(record.name): published \(plan.publish.printers.count) printer(s)")
             }
-            // A guest with no queues has nothing to collect; a host with no
-            // printers costs one exchange per boot, not one every tick.
-            if !host.printers.isEmpty { try collect(record, guest) }
+            if plan.collect { try collect(record, guest) }
             if state.lastError != nil { note("openvmd: \(record.name): printing channel recovered") }
             state.lastError = nil
         } catch {
@@ -95,6 +94,15 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
             state.lastError = reason
             state.retryAt = Date().addingTimeInterval(retryAfter)
         }
+    }
+
+    /// What one VM is offered on a pass. With printing off the guest is sent an empty list, which removes the
+    /// queues openVM made in it, and its spool is never read: the setting is checked here, on every pass, so
+    /// turning it off acts within one tick. A guest with no queues has nothing to collect, so a host with no
+    /// printers costs one exchange per boot, not one every tick.
+    static func plan(host: Published, printsJobs: Bool) -> (publish: Published, collect: Bool) {
+        guard printsJobs else { return (Published(printers: [], defaultPrinter: nil), false) }
+        return (host, !host.printers.isEmpty)
     }
 
     /// False while the guest is still working on it; the next tick asks again.
@@ -112,6 +120,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         for job in Printing.parseJobs(reply).prefix(jobsPerTick) {
             if let why = Printing.refusal(job, allowed: host.printers) {
                 note("openvmd: \(record.name): dropped job \(job.job): it \(why)")
+                FlowLog.shared.record(record.uuid, .refused, name: job.job, reason: "print: it \(why)")
                 try release(job, guest)
             } else {
                 try take(job, record, guest)
@@ -163,6 +172,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         guard Printing.isPDF(head) else {
             try? FileManager.default.removeItem(at: file)
             note("openvmd: \(record.name): dropped job \(job.job): not a PDF")
+            FlowLog.shared.record(record.uuid, .refused, name: job.job, reason: "print: not a PDF")
             try release(job, guest)
             return
         }
@@ -174,6 +184,7 @@ nonisolated final class PrinterBridge: @unchecked Sendable {
         }
         do {
             _ = try run(lp, ["-d", job.printer, "-t", "\(record.name): \(job.job)", file.path])
+            FlowLog.shared.record(record.uuid, .print, name: "\(job.job) to \(job.printer)", bytes: job.size)
             try? FileManager.default.removeItem(at: file)
             note("openvmd: \(record.name): spooled \(job.job) (\(job.size) bytes) to \(job.printer)")
         } catch {

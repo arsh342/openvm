@@ -11,6 +11,8 @@ nonisolated struct VmRequest {
     let op: String
     let args: [(key: String, value: CBOR)]
     let env: Envelope
+    /// Whether the request came from the process that hosts the VMs (the app's own windows).
+    var caller: Caller = .otherProcess
 
     func arg(_ name: String) -> CBOR? { argValue(args, name) }
 
@@ -44,8 +46,10 @@ nonisolated struct VmRequest {
     }
 }
 
-nonisolated func vmOp(_ op: String, _ args: [(key: String, value: CBOR)], _ env: Envelope) -> Envelope {
-    let r = VmRequest(op: op, args: args, env: env)
+nonisolated func vmOp(
+    _ op: String, _ args: [(key: String, value: CBOR)], _ env: Envelope, _ caller: Caller = .otherProcess
+) -> Envelope {
+    let r = VmRequest(op: op, args: args, env: env, caller: caller)
     // The ops that change a VM's life hold its slot, so two clients cannot boot it twice.
     // A stop is let through a boot: it is how a boot is cancelled.
     if slotOps.contains(op), case .text(let id)? = r.arg("id"), let record = try? registry.resolve(id) {
@@ -89,6 +93,7 @@ private nonisolated func run(_ op: String, _ r: VmRequest) -> Envelope {
         case "printer": return try printerOp(r)
         case "audio": return try audioOp(r)
         case "display": return try displayOp(r)
+        case "flow-log", "flow-log-clear": return try flowLogOp(r)
         case "host-info": return try hostInfoOp(r)
         case "windows-iso-check": return try windowsISOCheckOp(r)
         case "linux-iso-check": return try linuxISOCheckOp(r)

@@ -44,7 +44,7 @@ The agent answers one request at a time, so slow work must not run in a handler.
 
 ## Trust
 
-A guest is not trusted. Every value from a guest is checked before the host acts on it: a print job must name a printer published to that guest, and paths and names are validated on both sides. The daemon never runs a shell with guest data.
+A guest is not trusted. Every value from a guest is checked before the host acts on it: a print job must name a printer published to that guest, and paths and names are validated on both sides. The daemon never runs a shell with guest data. A switch that is off stops its flow in the host, whichever client asks; the host knows whether a request comes from the app's own process, for the devices that will need it; and what moves is recorded in each VM's flow log. [Threat model](threat-model.md) lists every place data crosses, its check and its test.
 
 ## Boot
 

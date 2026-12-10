@@ -48,7 +48,10 @@ nonisolated final class OutboxWatcher: @unchecked Sendable {
     /// The space kept free on the Mac when taking files: a guest cannot fill the disk with a send.
     private static let reserve: UInt64 = 2 << 30
 
-    init?(uuid: String, name: String, outbox: URL, destination: URL, report: @escaping @Sendable (OutboxReceipt) -> Void) {
+    init?(
+        uuid: String, name: String, outbox: URL, destination: URL, log: FlowLog = .shared,
+        report: @escaping @Sendable (OutboxReceipt) -> Void
+    ) {
         let fd = open(outbox.path, O_EVTONLY)
         guard fd >= 0 else { return nil }
         source = DispatchSource.makeFileSystemObjectSource(
@@ -63,9 +66,11 @@ nonisolated final class OutboxWatcher: @unchecked Sendable {
                 switch result {
                 case .received(let items):
                     note("openvm: \(name): received \(items.count) item(s) from the guest")
+                    for item in items { log.record(uuid, .fileFromGuest, name: item) }
                     report(OutboxReceipt(uuid: uuid, vmName: name, items: items, folder: destination, rejection: nil))
                 case .rejected(let why):
                     note("openvm: \(name): refused what the guest sent: \(why)")
+                    log.record(uuid, .refused, reason: "Send to Mac: \(why)")
                     report(OutboxReceipt(uuid: uuid, vmName: name, items: [], folder: destination, rejection: why))
                 }
             }

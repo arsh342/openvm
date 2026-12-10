@@ -13,8 +13,8 @@ Run `make check` before every commit. Run the Windows smoke when a change touche
 
 | Suite | Proves |
 | --- | --- |
-| `Tests/OpenVMCoreTests` | The codec, registry and feature rules, including old Alpine records, and the helper VM's job script run against fake commands |
-| `Tests/OpenVMDaemonTests` | Host policy: readiness, shutdown, the clock push, host sleep, host tasks, the host lock, the helper VM's endpoint and command line, outbox intake, and what `create` refuses |
+| `Tests/OpenVMCoreTests` | The codec, registry and feature rules, including old Alpine records, and the helper VM's job script run against fake commands, and 10,000 random and mutated inputs each to the CBOR and frame decoders (`DecoderFuzzTests`; set `OPENVM_FUZZ_CASES=1000000` for a longer run before a release) |
+| `Tests/OpenVMDaemonTests` | Host policy: readiness, shutdown, the clock push, host sleep, host tasks, the host lock, the helper VM's endpoint and command line, outbox intake, what `create` refuses, and that a VM's clipboard and printing switches stop those flows in the host |
 | `Tests/OpenVMAppTests` | The app's models and menus without a window: the one list of VM commands, the menu bar and which keys the Mac keeps, the library, the gallery and the wizard, failure messages, downloads, settings, the clipboard rules, drops |
 | `tools/test/test-*-agent` | Each Linux agent feature (kept for a later Linux guest; no guest installs it now), including hostile input, the Windows agent's build, codec, and hostile input to its drop parser, and `test-send-agent` for the guest send tool |
 | `tools/test/conformance.sh` | Golden bytes through the mock guest |
@@ -74,3 +74,28 @@ as a plain function in `Tests/OpenVMCoreTests/InstallerSourcesTests.swift`.
 
 These tests wait with `Task.sleep`, never `Thread.sleep`: URLSession needs the threads the tests run on, and
 tests that sleep on them stalled every download until they timed out (measured, with a sample of the process).
+
+## Signing development builds
+
+`make app` signs ad hoc by default, and an ad-hoc signature changes with every build. macOS ties a privacy
+permission (the microphone, for one) to the app's signature, so with ad-hoc builds it asks again, or keeps a
+grant that no longer matches, after each rebuild. Sign with one stable identity instead:
+
+```sh
+OPENVM_SIGN_IDENTITY="openVM Development" make app
+```
+
+`openVM Development` is a self-signed code-signing certificate in the login keychain, trusted for code signing
+only. To make one on another Mac:
+
+1. Make the certificate and key with `openssl req -x509 -newkey rsa:2048 -nodes -days 3650`, from a config with
+   `CN = openVM Development`, `keyUsage = critical,digitalSignature` and `extendedKeyUsage = critical,codeSigning`.
+2. Bundle them with `openssl pkcs12 -export`, and run `security import <file>.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign`.
+3. Run `security add-trusted-cert -r trustRoot -p codeSign -k ~/Library/Keychains/login.keychain-db <cert>.pem`.
+   macOS asks for the login password.
+4. Delete the key and `.p12` files.
+
+`security find-identity -v -p codesigning` then lists it. Without step 3, signing fails with `errSecInternalComponent`.
+Two builds signed this way have the same designated requirement (`codesign -d -r- .build/openvm.app`): the
+identifier `dev.openvm.app` and the certificate's fingerprint. This identity is for testing on this Mac. A
+release needs a Developer ID.

@@ -20,6 +20,7 @@ per-VM config file yet; the record *is* the config.
   "timezone":  "Europe/Berlin",         // optional IANA zone; absent = guest default
   "clipboardSync": true,                 // optional; share the clipboard with this VM; absent = true, false for linux-iso
   "outbox":    true,                       // optional; take files the guest sends to the Mac; absent = true
+  "printing":  true,                       // optional; publish the Mac's printers and collect print jobs; absent = true
   "lastStartedAt": "2026-11-13T08:00:00Z", // optional; when it was last started; absent = never, or before this field
   "systemName": "Ubuntu 26.04",          // optional; what it runs, for the library; absent = said from bootMode
   "shares":    [                          // optional shared folders; absent = none
@@ -106,7 +107,7 @@ below build against the Xcode Swift 6 SDK in use and the package declares
 | `VZVirtualMachineConfiguration` | root config | `GuestBoot.boot`; validated via `try config.validate()` before any device is created |
 | `VZLinuxBootLoader` | kernel direct boot | `WimHelperVM.run` only — `kernelURL` + `initialRamdiskURL` + `commandLine`; the helper VM |
 | cmdline contract | boot policy | `GuestBoot.netbootCmdline`: Alpine netboot with the pinned modloop and `apkovl=<url>`, plus `openvm.job=wim` |
-| `VZVirtioConsoleDeviceSerialPortConfiguration` + `VZFileSerialPortAttachment` | serial console → `<name>.console.log` | `append: false`; readiness polling re-reads this file every 0.5 s |
+| `VZVirtioConsoleDeviceSerialPortConfiguration` + `VZFileSerialPortAttachment` | serial console → `<name>.console.log` | `append: false`; written by the framework. The host reads only the helper VM's console, its last 600 characters, as text for an error message |
 | `VZVirtioNetworkDeviceConfiguration` + `VZNATNetworkDeviceAttachment` | guest NIC | one NIC, vmnet NAT |
 | `VZVirtioSocketDeviceConfiguration` + `VZVirtioSocketDevice.connect(toPort:)` | the guest channel | daemon↔agent OVMC rides vsock port 52; deliberate substitution for a virtio-console channel (see source comment: FileHandle-attached serial ports never activate) |
 | `VZDiskImageStorageDeviceAttachment` + `VZVirtioBlockDeviceConfiguration` | raw sparse disk guest block device | `readOnly: false`; requires the disk already truncated to size (create does this) |
@@ -119,13 +120,28 @@ below build against the Xcode Swift 6 SDK in use and the package declares
 | `VZGenericMachineIdentifier` | Windows machine identity | stored in the record, because Windows ties activation to it |
 | `VZVirtioGraphicsDeviceConfiguration` + `VZVirtioGraphicsScanoutConfiguration` | guest display | both guests; `VZGraphicsDisplay.reconfigure(sizeInPixels:)` resizes it (macOS 14) |
 | `VZVirtioFileSystemDeviceConfiguration` + `VZMultipleDirectoryShare` + `VZSharedDirectory` | shared folders and drops | tag `openvm`, set replaced live (`SharedFolders`) |
-| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out | `HostAudio.device()` |
+| `VZVirtioSoundDeviceConfiguration` + `VZVirtioSoundDeviceOutputStreamConfiguration` + `VZHostAudioOutputStreamSink` | sound out, and in | Linux: `HostAudio.device(input:)` from `GuestLinuxISO.configuration`, with `VZVirtioSoundDeviceInputStreamConfiguration` + `VZHostAudioInputStreamSource` when the app started the VM with its microphone (`DeviceGrant`); Windows: built inline in `GuestWindows.configuration`, output only |
 | `VZUSBKeyboardConfiguration` + `VZUSBScreenCoordinatePointingDeviceConfiguration` | input for the VM window | both guests; not proved until a window exists |
+| `VZUSBMassStorageDeviceConfiguration` | a Linux guest's installer ISO | `GuestLinuxISO.configuration`, read-only, until the ISO is ejected |
+| `VZVirtioConsoleDeviceConfiguration` + `VZVirtioConsolePortConfiguration` + `VZSpiceAgentPortAttachment` | a Linux guest's clipboard | `GuestLinuxISO.clipboardConsoles`, only when the VM's clipboard is on; set when the VM starts, with no filter (passwords are shared too) |
+| `VZVirtioEntropyDeviceConfiguration`, `VZVirtioTraditionalMemoryBalloonDeviceConfiguration` | entropy, memory balloon | `GuestLinuxISO.configuration` |
 | `VZVirtualMachineState` | lifecycle truth | values used: `running`, `paused`, `stopped` |
 
-Not configured: 3D acceleration, snapshots (`VZSnapshot`-family APIs) and audio input.
+Not configured: 3D acceleration, snapshots (`VZSnapshot`-family APIs), and audio input for Windows guests.
 
 Windows guests also set one private switch, `_setPerformanceMonitoringUnitEmulationEnabled:`, and the fine-grained traps switch (`GuestWindows`). Both are checked for at runtime.
+
+### Audited, not used (macOS 27 SDK, 2026-11-25)
+
+Device APIs that are new in the macOS 27 SDK, read from its headers. openVM configures none of them; they are listed so the
+next audit starts from here.
+
+| API | What it gives | Limit found in the headers or reported |
+|---|---|---|
+| `VZUSBPassthroughDeviceConfiguration`, `VZUSBPassthroughDevice`, `VZUSBController.attach(device:)` / `detach(device:)`, `VZUSBControllerDelegate.usbController(_:usbPassthroughDeviceDidDisconnect:)` | a physical USB device passed to a VM, attached and detached while it runs | needs an `AAUSBAccessory` from AccessoryAccess, whose manager needs the `com.apple.developer.accessory-access.usb` entitlement (reported as restricted: a paid Apple Developer membership and a provisioning profile) and must be used from an app that appears in the Dock; the VM also needs a USB controller (`VZXHCIControllerConfiguration`, macOS 15), which openVM does not configure |
+| `VZCustomVirtioDeviceConfiguration`, `VZCustomVirtioDevice`, `VZCustomVirtioDeviceDelegateProvider`, `VZVirtioQueue`, `VZVirtioQueueElement`, `VZVirtioSharedMemoryRegionConfiguration` | a virtio device the app implements itself, which a stock guest driver can bind to | the delegate has no callback for the guest writing the device's config space (`VZCustomVirtioDeviceDelegate.h`), so a device that answers selector writes, such as virtio-input, cannot follow the virtio spec |
+| `VZEFIVariableStore` Secure Boot methods (`enableSecureBootUsingDefaultPlatformKey`, `enrollDefaultSecureBootSignatures`, …) | UEFI Secure Boot for a generic guest | not evaluated |
+| `VZMacGuestProvisioningOptions` | automated setup of a macOS guest | macOS guests are not supported |
 
 ## `openvmctl config schema`
 

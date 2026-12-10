@@ -16,7 +16,7 @@ enum GuestLinuxISO {
     static func configuration(
         diskURL: URL, iso: URL?, variableStoreURL: URL, consoleURL: URL, cpus: Int, memoryMB: Int,
         machineIdentifier: Data?, directorySharing: VZDirectorySharingDeviceConfiguration,
-        sharesClipboard: Bool = false
+        sharesClipboard: Bool = false, microphone: Bool = false
     ) throws -> VZVirtualMachineConfiguration {
         let platform = VZGenericPlatformConfiguration()
         if let machineIdentifier, let id = VZGenericMachineIdentifier(dataRepresentation: machineIdentifier) {
@@ -35,10 +35,7 @@ enum GuestLinuxISO {
         nic.attachment = VZNATNetworkDeviceAttachment()
         let display = VZVirtioGraphicsDeviceConfiguration()
         display.scanouts = [VZVirtioGraphicsScanoutConfiguration(widthInPixels: 1920, heightInPixels: 1200)]
-        let output = VZVirtioSoundDeviceOutputStreamConfiguration()
-        output.sink = VZHostAudioOutputStreamSink()
-        let audio = VZVirtioSoundDeviceConfiguration()
-        audio.streams = [output]
+        let audio = HostAudio.device(input: microphone)
 
         let config = VZVirtualMachineConfiguration()
         config.bootLoader = loader
@@ -86,7 +83,7 @@ enum GuestLinuxISO {
     static func boot(
         cpus: Int, memoryMB: Int, consoleURL: URL, diskURL: URL?, vmUUID: String, variableStorePath: String?,
         shares: [VmShare], installMediaPath: String?, machineIdentifier: Data?, sharesClipboard: Bool,
-        publish: @MainActor (LiveGuest?) -> Void
+        microphone: Bool = false, publish: @MainActor (LiveGuest?) -> Void
     ) async throws -> LiveGuest {
         guard let diskURL else { throw GuestBootError.failure("this VM has no disk") }
         var iso: URL?
@@ -110,7 +107,7 @@ enum GuestLinuxISO {
             directorySharing: SharedFolders.device(
                 for: shares, drops: try dropRoot(vmUUID, create: true),
                 outbox: try outboxRoot(vmUUID, create: true)),
-            sharesClipboard: sharesClipboard)
+            sharesClipboard: sharesClipboard, microphone: microphone)
         try config.validate()
         let vm = VZVirtualMachine(configuration: config)
         let guest = LiveGuest(vm: vm, uuid: vmUUID, hasAgent: false)

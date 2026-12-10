@@ -5,8 +5,10 @@
 # env:   OPENVM_SIGN_IDENTITY           codesign identity (default "-", ad hoc)
 #
 # SwiftPM builds the executable; this wraps it in a bundle and signs it with the
-# Virtualization entitlement, because the app boots VMs itself. The bundle needs no
-# privileges: no helper, no setuid file, no App Sandbox.
+# Virtualization entitlement, because the app boots VMs itself, and the audio-input one, because
+# it gives a guest the microphone when the person turns it on (app.entitlements.xml; openvmd is
+# signed with vm.entitlements.xml, without it). The bundle needs no privileges: no helper, no
+# setuid file, no App Sandbox.
 set -eu
 
 CONFIG=${1:-debug}
@@ -44,7 +46,7 @@ cp "$ICON/Assets.car" "$ICON/AppIcon.icns" "$APP/Contents/Resources/"
 sh "$(dirname "$0")/mk-payload.sh" "$APP/Contents/Resources/guest" >/dev/null
 
 codesign --force --sign "${OPENVM_SIGN_IDENTITY:--}" \
-    --entitlements "$(dirname "$0")/vm.entitlements.xml" --options runtime "$APP" >/dev/null 2>&1 \
+    --entitlements "$(dirname "$0")/app.entitlements.xml" --options runtime "$APP" >/dev/null 2>&1 \
     || { echo "mk-app: signing failed" >&2; exit 1; }
 
 rm -rf "$FINAL"

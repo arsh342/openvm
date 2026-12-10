@@ -54,7 +54,7 @@ struct ConcurrencyTests {
     /// other still gets its `list` answered.
     @Test func listAnswersWhileAnotherConnectionIsBusy() throws {
         let release = DispatchSemaphore(value: 0)
-        let dispatch: @Sendable (String, [(key: String, value: CBOR)], Envelope) -> Envelope = { op, _, env in
+        let dispatch: @Sendable (String, [(key: String, value: CBOR)], Envelope, Caller) -> Envelope = { op, _, env, _ in
             if op == "slow" { release.wait() }
             return .vmReply(op: op, status: "ok", result: [], correlationId: env.correlationId)
         }
@@ -93,7 +93,7 @@ extension ConcurrencyTests {
     @Test func replyToAClosedClientDoesNotKillTheHost() throws {
         let proceed = DispatchSemaphore(value: 0)
         let served = DispatchSemaphore(value: 0)
-        let dispatch: @Sendable (String, [(key: String, value: CBOR)], Envelope) -> Envelope = { op, _, env in
+        let dispatch: @Sendable (String, [(key: String, value: CBOR)], Envelope, Caller) -> Envelope = { op, _, env, _ in
             proceed.wait()
             return .vmReply(op: op, status: "ok", result: [], correlationId: env.correlationId)
         }

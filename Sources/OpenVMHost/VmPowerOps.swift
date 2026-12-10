@@ -81,6 +81,12 @@ nonisolated func startVm(_ r: VmRequest) throws -> Envelope {
         return r.fail("start requires a stopped VM (state=\(record.state.rawValue))")
     }
     guard !record.isRetiredAlpine else { return r.fail(record.retiredAlpineMessage) }
+    // Devices the person turned on in the app, honoured only for the app's own process (DeviceGrant).
+    let devices = DeviceGrant(requested: DeviceGrant.names(r.arg("devices")), caller: r.caller, mode: record.mode)
+    for refusal in devices.refusals {
+        FlowLog.shared.record(record.uuid, .refused, reason: refusal)
+        note("openvmd: \(record.name): \(refusal)")
+    }
     // Boot first, registry transition second    // Boot first, registry transition second: a failure (or a daemon kill)
     // mid-boot leaves a clean `stopped` record. Other clients do see `stopped`
     // while the boot runs; the row's `activity` ("start") says what is happening.
@@ -107,10 +113,12 @@ nonisolated func startVm(_ r: VmRequest) throws -> Envelope {
                 variableStorePath: record.variableStorePath, shares: record.shares ?? [],
                 installMediaPath: record.installMediaPath,
                 machineIdentifier: machineIdentifier, sharesClipboard: record.syncsClipboard,
+                microphone: devices.microphone,
                 publish: { guest in
                     if let guest { liveVMs.add(record.uuid, guest) } else { _ = liveVMs.take(record.uuid) }
                 })
             liveVMs.markReady(record.uuid)
+            if devices.microphone { FlowLog.shared.record(record.uuid, .microphone) }
             if record.acceptsOutbox { outboxWatchers.start(uuid: record.uuid, name: record.name) }
             bootWait.complete("")
         } catch {

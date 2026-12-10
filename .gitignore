@@ -1,4 +1,5 @@
 .build/
+.build-xcode/
 .DS_Store
 
 # Bring-your-own Windows installation media. Microsoft's licence

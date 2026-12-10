@@ -96,6 +96,7 @@ nonisolated func startDrop(_ record: VmRecord, _ g: LiveGuest, paths: [String]) 
             try makeReadable(target)
         }
         activeDrops.set(g.boot, .init(staging: staging))
+        for name in names { FlowLog.shared.record(record.uuid, .fileToGuest, name: name) }
         let reply = try GuestChannel.drag(
             g,
             body: .map([

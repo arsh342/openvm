@@ -34,6 +34,8 @@ struct VMSettingsView: View {
                     clipboardSection
                 }
                 if model.vm.bootMode == .windows { sound }
+                if model.microphoneAvailable { microphoneSection }
+                activitySection
             }
             .formStyle(.grouped)
             Divider()
@@ -45,7 +47,7 @@ struct VMSettingsView: View {
                     Task { if await model.apply() { close() } }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.changes().isEmpty)
+                .disabled(!model.hasChanges)
             }
             .padding(12)
         }
@@ -81,12 +83,15 @@ struct VMSettingsView: View {
     }
 
     private var clipboardSection: some View {
-        Section("Clipboard and files") {
+        Section(model.vm.bootMode.hasAgent ? "Clipboard, files and printing" : "Clipboard") {
             Toggle("Share the clipboard with this VM", isOn: $model.clipboardSync)
             Text(clipboardNote).font(.callout).foregroundStyle(.secondary)
             if model.vm.bootMode.hasAgent {
                 Toggle("Accept files this VM sends to the Mac", isOn: $model.outbox)
                 Text("Files arrive in Downloads/openVM/\(model.vm.name), marked as downloaded from the internet.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Toggle("Print to the Mac's printers", isOn: $model.printing)
+                Text("Off removes the Mac's printers from this VM and stops taking its print jobs.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -99,6 +104,45 @@ struct VMSettingsView: View {
         return "This VM has no openVM tools, so it uses macOS's own clipboard sharing. It needs spice-vdagent "
             + "installed in the guest, which works on X11 desktops but not on most Wayland ones. Everything you "
             + "copy is shared, passwords too. Applied the next time the VM starts."
+    }
+
+    private var microphoneSection: some View {
+        Section("Microphone") {
+            Toggle("Let this VM use the Mac's microphone", isOn: $model.microphone)
+            Text(
+                "Takes effect the next time you start the VM from openVM. macOS asks once for permission, and its "
+                    + "orange dot shows while the guest records. A start from openvmctl or another program leaves "
+                    + "the microphone out. Some Linux desktops do not list it as an input yet; recording works."
+            )
+            .font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    /// What has moved between this VM and the Mac: metadata only, kept on this Mac (docs/threat-model.md).
+    private var activitySection: some View {
+        Section("Activity") {
+            if model.activity.isEmpty {
+                Text("Nothing has moved between this VM and the Mac yet.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(model.activity.prefix(20).enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(line.sentence).lineLimit(2).truncationMode(.middle)
+                        Spacer()
+                        if let time = line.time {
+                            Text(time, format: .dateTime.month(.abbreviated).day().hour().minute()).font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            HStack {
+                Text("Sizes and names only, kept on this Mac. Clipboard text is never recorded.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Clear") { Task { await model.clearActivity() } }
+                    .disabled(model.activity.isEmpty)
+            }
+        }
     }
 
     private var sharedFolders: some View {

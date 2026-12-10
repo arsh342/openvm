@@ -50,6 +50,8 @@
         </array>
       </dict>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>openVM gives the microphone to a virtual machine only when you turn it on in that machine's settings.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSHighResolutionCapable</key>

@@ -44,21 +44,37 @@ nonisolated enum OutboxIntake {
         case .failure(let problem):
             return .rejected(problem.description)
         case .success(let items):
-            let fm = FileManager.default
-            do {
-                try fm.createDirectory(at: destination, withIntermediateDirectories: true)
-                var placed: [String] = []
-                for item in items {
-                    let target = uniqueTarget(destination.appendingPathComponent(item.lastPathComponent))
-                    do { try fm.moveItem(at: item, to: target) } catch { try fm.copyItem(at: item, to: target) }
-                    quarantine(target)
-                    placed.append(target.lastPathComponent)
-                }
-                return .received(placed)
-            } catch {
-                return .rejected("could not save the files: \(error.localizedDescription)")
-            }
+            return place(items, into: destination, maxBytes: maxBytes)
         }
+    }
+
+    /// Moves vetted items to the Mac, then vets them again where they landed. Between the first check and the
+    /// move the set still sits in the guest's shared folder, so the guest can swap a file for a link or grow it
+    /// past the cap. The guest cannot reach `destination`, so the second check is final. If it fails, only what
+    /// this call placed is removed; the files are marked as downloaded only once they pass.
+    static func place(_ items: [URL], into destination: URL, maxBytes: UInt64) -> Result {
+        let fm = FileManager.default
+        var placed: [URL] = []
+        do {
+            try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+            for item in items {
+                let target = uniqueTarget(destination.appendingPathComponent(item.lastPathComponent))
+                do { try fm.moveItem(at: item, to: target) } catch { try fm.copyItem(at: item, to: target) }
+                placed.append(target)
+            }
+        } catch {
+            for url in placed { try? fm.removeItem(at: url) }
+            return .rejected("could not save the files: \(error.localizedDescription)")
+        }
+        let names = placed.map(\.lastPathComponent)
+        if case .failure(let problem) = OutboxRules.vet(
+            manifest: names.joined(separator: "\n"), root: destination, maxBytes: maxBytes)
+        {
+            for url in placed { try? fm.removeItem(at: url) }
+            return .rejected("\(problem.description) (it changed after it was checked)")
+        }
+        for url in placed { quarantine(url) }
+        return .received(names)
     }
 
     /// `name`, or `name 2`, `name 3`… with the extension kept, so nothing already there is replaced.
