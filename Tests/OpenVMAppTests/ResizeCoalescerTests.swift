@@ -66,9 +66,16 @@ struct ResizeCoalescerTests {
         await coalescer.request(mode(800))
         await coalescer.request(mode(900))
         await coalescer.request(mode(1000))
-        #expect(await eventually { await timers.pending == 3 })
-        await timers.releaseAll()
-        #expect(await eventually { await recorder.applied.count == 1 })
+        #expect(await eventually { await timers.pending == 1 })  // one worker, not one task per request
+        // Release until the size lands: if the first requests landed while the worker was
+        // already waiting, it notices the newer size and waits a fresh settle delay.
+        var landed = false
+        for _ in 0..<200 where !landed {
+            if await recorder.applied.count == 1 { landed = true; break }
+            await timers.releaseAll()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(landed)
         #expect(await recorder.applied == [mode(1000)])
     }
 
@@ -82,8 +89,7 @@ struct ResizeCoalescerTests {
         await timers.releaseAll()
         #expect(await eventually { await recorder.running == 1 })  // the first apply is in flight
         await coalescer.request(mode(900))  // a new size arrives mid-apply
-        #expect(await eventually { await timers.pending == 1 })
-        await timers.releaseAll()
+        #expect(await timers.pending == 0)  // the worker is busy applying; no second timer is started
         try? await Task.sleep(for: .milliseconds(30))
         #expect(await recorder.maxRunning == 1)  // the second waits for the first
         await hold.releaseAll()  // the first apply finishes
@@ -178,6 +184,8 @@ extension ResizeCoalescerTests {
         #expect(await eventually { await recorder.attempts == 1 })  // refused; a retry is waiting
         await coalescer.request(mode(900))  // the user resized meanwhile
         #expect(await eventually { await timers.pending >= 1 })
+        await timers.releaseAll()  // wakes the old retry wait; the worker notices and waits the settle delay instead
+        #expect(await eventually { await timers.pending == 1 })
         await timers.releaseAll()
         #expect(await eventually { await recorder.applied == [mode(900)] })  // the newest size, not the old one
     }
