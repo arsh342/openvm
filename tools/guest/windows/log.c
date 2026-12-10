@@ -5,6 +5,28 @@
  * the channel is written; per-request traffic is not. */
 static WCHAR g_log_path[MAX_PATH];
 static int g_console;
+/* One handle for the service's lifetime, opened by log_init — not an open/close
+ * per line. g_log_bytes tracks its size so the 1 MiB cap still rolls over
+ * without waiting for a restart. */
+static HANDLE g_log_file = INVALID_HANDLE_VALUE;
+static ULONGLONG g_log_bytes;
+
+static void log_open(void) {
+    g_log_file = CreateFileW(g_log_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                             FILE_ATTRIBUTE_NORMAL, NULL);
+    if (g_log_file == INVALID_HANDLE_VALUE)
+        g_log_bytes = 0;
+}
+
+static void log_rollover(void) {
+    if (g_log_file != INVALID_HANDLE_VALUE) {
+        CloseHandle(g_log_file);
+        g_log_file = INVALID_HANDLE_VALUE;
+    }
+    DeleteFileW(g_log_path);
+    g_log_bytes = 0;
+    log_open();
+}
 
 static void agent_log(const char *fmt, ...) {
     char line[512];
@@ -27,15 +49,15 @@ static void agent_log(const char *fmt, ...) {
     line[len++] = '\n';
     if (g_console)
         fwrite(line, 1, len, stderr);
-    if (!g_log_path[0])
+    if (!g_log_path[0] || g_log_file == INVALID_HANDLE_VALUE)
         return;
-    HANDLE f = CreateFileW(g_log_path, FILE_APPEND_DATA, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE)
+    if (g_log_bytes > (1ull << 20))
+        log_rollover();
+    if (g_log_file == INVALID_HANDLE_VALUE)
         return;
     DWORD did = 0;
-    WriteFile(f, line, (DWORD)len, &did, NULL);
-    CloseHandle(f);
+    if (WriteFile(g_log_file, line, (DWORD)len, &did, NULL))
+        g_log_bytes += did;
 }
 
 static void log_init(void) {
@@ -55,7 +77,13 @@ static void log_init(void) {
         g_log_path[n + i] = name[i];
     /* Start over past 1 MiB rather than grow without bound. */
     WIN32_FILE_ATTRIBUTE_DATA info;
-    if (GetFileAttributesExW(g_log_path, GetFileExInfoStandard, &info) &&
-        (info.nFileSizeHigh != 0 || info.nFileSizeLow > (1u << 20)))
-        DeleteFileW(g_log_path);
+    if (GetFileAttributesExW(g_log_path, GetFileExInfoStandard, &info)) {
+        ULONGLONG size = ((ULONGLONG)info.nFileSizeHigh << 32) | info.nFileSizeLow;
+        if (size > (1ull << 20)) {
+            DeleteFileW(g_log_path);
+            size = 0;
+        }
+        g_log_bytes = size;
+    }
+    log_open();
 }
