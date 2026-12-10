@@ -223,6 +223,31 @@ static void test_send_needs_a_usable_path(void) {
     assert(reply_has("send has no usable path"));
 }
 
+static void send_path(const char *path) {
+    static struct request r;
+    begin(&r);
+    add_text(&r, "op", "send");
+    add_text(&r, "path", path);
+    dispatch(&r);
+}
+
+/* A send runs in the background like a drop: the op answers at once (the fake send
+ * tool sleeps 2 s), a second send is refused while it runs, and `status` reports
+ * the finish — after which the marker proves the tool really ran to completion. */
+static void test_send_runs_in_the_background(void) {
+    char marker[600];
+    snprintf(marker, sizeof marker, "%s/sent-marker", OPENVM_FS_ROOT);
+    clock_t start = clock();
+    send_path("/home/user/note.txt");
+    assert(!reply_has("error"));
+    assert((double)(clock() - start) / CLOCKS_PER_SEC < 1.0);
+    send_path("/home/user/note.txt");
+    assert(reply_has("already running"));
+    wait_done();
+    assert(!reply_has("error"));
+    assert(access(marker, F_OK) == 0);
+}
+
 static void test_unknown_op(void) {
     op("explode");
     assert(reply_has("drag op must be"));
@@ -231,6 +256,7 @@ static void test_unknown_op(void) {
 int main(void) {
     test_send_needs_a_usable_path();
     test_enter_needs_a_session();
+    test_send_runs_in_the_background();
     test_files_and_trees_land_on_the_desktop();
     test_a_name_in_use_is_not_overwritten();
     if (getuid() != 0)

@@ -101,13 +101,24 @@ private nonisolated func dragOpUnchecked(_ r: VmRequest) throws -> Envelope {
     case .text("send")?:
         let reply = try GuestChannel.drag(g, body: r.bodyForGuest)
         guard case .map(let fields) = reply else { return r.fail("guest drag reply was not a map") }
-        guard record.bootMode == .windows else { result = fields; break }
-        // The Windows helper runs in the background, like a drop; follow it to the end.
+        // Both guests run the send in the background, like a drop (the Windows session
+        // helper, the Linux send tool in a child); follow `status` to the end so this
+        // op answers only once the files are actually on their way. Polls back off:
+        // a multi-GB send is checked at growing gaps, not every second for an hour.
         var last = fields
+        var delay: TimeInterval = 1
         for _ in 0..<600 {
-            Thread.sleep(forTimeInterval: 1)
-            last = try dropStatus(record, g)
+            Thread.sleep(forTimeInterval: delay)
+            do {
+                last = try dropStatus(record, g)
+            } catch {
+                // A guest too old to background its send finished synchronously before
+                // replying, so its `status` has nothing to report: the send is done.
+                guard "\(error)".contains("not understood") else { throw error }
+                break
+            }
             if let status = DragDrop.status(.map(last)), status.done { break }
+            delay = min(delay * 2, 5)
         }
         result = last
     default:

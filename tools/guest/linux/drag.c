@@ -45,6 +45,10 @@ static struct {
     int results;
 } g_drop;
 
+/* The backgrounded send child (see drag_send). Reported through the same
+ * `status` op as a drop, so one of the two runs at a time. */
+static pid_t g_send_pid;
+
 /* Unicode and spaces are ordinary; what is refused could leave the folder or
  * break the one-name-per-line results. */
 static int valid_drop_item(const char *s) {
@@ -342,6 +346,10 @@ static void drag_start(int fd, const uint8_t *body, const struct ovmc_pair *pair
         drag_response(fd, cid, 0, "a drop is already running");
         return;
     }
+    if (g_send_pid != 0) {
+        drag_response(fd, cid, 0, "a send is already running");
+        return;
+    }
     const struct ovmc_pair *list = find_pair(body, pairs, count, "items");
     long n =
         list ? drop_item_array(body + list->v0, list->v1 - list->v0, items, DROP_ITEMS_MAX) : -1;
@@ -389,12 +397,38 @@ static void drag_status(int fd, uint64_t cid) {
     w->n = 0;
     w->ok = 1;
     int status = 0;
-    if (g_drop.pid == 0) {
+    if (g_drop.pid == 0 && g_send_pid == 0) {
         free(w);
         drag_response(fd, cid, 0, "no drop is running");
         return;
     }
-    if (waitpid(g_drop.pid, &status, WNOHANG) == 0) {
+    if (g_drop.pid == 0) {
+        /* A send is the thing running: same status shape as a drop's, so the host
+         * follows both the same way. The send tool reports nothing back, so the
+         * finished reply carries no placed names or byte count. */
+        if (waitpid(g_send_pid, &status, WNOHANG) == 0) {
+            ovmc_whdr(w, 5, 3);
+            ovmc_wtext(w, "accepted");
+            ovmc_wbool(w, 1);
+            ovmc_wtext(w, "done");
+            ovmc_wbool(w, 0);
+        } else {
+            g_send_pid = 0;
+            int ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            ovmc_whdr(w, 5, ok ? 5 : 6);
+            ovmc_wtext(w, "accepted");
+            ovmc_wbool(w, 1);
+            ovmc_wtext(w, "done");
+            ovmc_wbool(w, 1);
+            ovmc_wtext(w, "placed");
+            ovmc_whdr(w, 4, 0);
+            ovmc_wtext(w, "bytes");
+            ovmc_wuint(w, 0);
+            if (!ok)
+                ovmc_wtext(w, "the send tool refused or failed");
+            fprintf(stderr, "openvm-tools: send finished (%s)\n", ok ? "ok" : "failed");
+        }
+    } else if (waitpid(g_drop.pid, &status, WNOHANG) == 0) {
         ovmc_whdr(w, 5, 3);
         ovmc_wtext(w, "accepted");
         ovmc_wbool(w, 1);
@@ -445,7 +479,9 @@ static void drag_status(int fd, uint64_t cid) {
     free(w);
 }
 
-/* Runs the send tool as the desktop user on one guest path, and waits. This is what the file
+/* Runs the send tool as the desktop user on one guest path, in the background like a
+ * drop, and answers through the same `status` — waiting here would hold the channel
+ * (and every other op to this guest) for the whole copy. This is what the file
  * manager's "Send to Mac" action does, made reachable from the host so a smoke test (and
  * `openvmctl drag send`) can exercise it. The path is held to the same strict charset as every
  * other guest path the host names. */
@@ -492,6 +528,14 @@ static void drag_send(int fd, const uint8_t *body, const struct ovmc_pair *pairs
         drag_response(fd, cid, 0, "could not mount the outbox share");
         return;
     }
+    if (g_send_pid != 0) {
+        drag_response(fd, cid, 0, "a send is already running");
+        return;
+    }
+    if (g_drop.pid != 0) {
+        drag_response(fd, cid, 0, "a drop is already running");
+        return;
+    }
     pid_t pid = fork();
     if (pid < 0) {
         drag_response(fd, cid, 0, "could not start the send");
@@ -507,11 +551,9 @@ static void drag_send(int fd, const uint8_t *body, const struct ovmc_pair *pairs
         execl(OPENVM_SEND_BIN, OPENVM_SEND_BIN, path, (char *)NULL);
         _exit(127);
     }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-    }
-    int ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    drag_response(fd, cid, ok, ok ? NULL : "the send tool refused or failed");
+    g_send_pid = pid;
+    fprintf(stderr, "openvm-tools: send started\n");
+    drag_response(fd, cid, 1, NULL);
 }
 
 static void handle_drag(int fd, const uint8_t *body, const struct ovmc_pair *pairs, size_t count,

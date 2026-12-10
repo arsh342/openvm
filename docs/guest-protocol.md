@@ -158,7 +158,10 @@ device, present from boot. For a drop the host clones the items into
 `drops/<share>/` and sends `drop`; the agent copies them to the logged-on user's
 Desktop, as that user, in the background, and `status` reports `done`, the names
 `placed` and the `bytes` copied. A name in use becomes `name (2)`. `enter` answers
-whether anyone is logged on to receive files.
+whether anyone is logged on to receive files. `send` takes one guest path and runs
+the guest's send tool on it the same way — the other guest's Send-to-Mac action made
+reachable from the host — also in the background, with `status` reporting the finish
+(with `error` when the tool failed), so neither holds the channel for a whole copy.
 
 A `suspendRequest` with `op: "shutdown"` asks either guest to shut down: the
 framework's power button stops neither (`docs/windows-guests.md`).
