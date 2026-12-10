@@ -45,9 +45,10 @@ public nonisolated struct DaemonClient: HostTransport {
         let request = Envelope.vmRequest(op: op, args: args)
         try UnixSocket.writeAll(fd: fd, EnvelopeCodec.encode(request))
         var decoder = FrameDecoder()
+        let capacity = 65536
+        var chunk = Data(count: capacity)  // one buffer for the whole reply, not one allocation per read
         while true {
-            var chunk = Data(count: 4096)
-            let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, 4096) }
+            let n = chunk.withUnsafeMutableBytes { read(fd, $0.baseAddress, capacity) }
             guard n > 0 else { throw HostError.protocolFailure("the host closed before replying to \(op)") }
             for frame in try decoder.feed(chunk.prefix(n)) {
                 let reply = try EnvelopeCodec.decode(frame)

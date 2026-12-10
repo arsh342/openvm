@@ -40,6 +40,7 @@ public nonisolated struct Frame: Equatable, Sendable {
     /// Header, big-endian: magic | version | type | flags | length | payload…
     public func encoded() -> Data {
         var d = OVMC.magic
+        d.reserveCapacity(OVMC.headerSize + payload.count)
         d.append(contentsOf: Self.u16BE(version))
         d.append(contentsOf: Self.u16BE(type))
         d.append(contentsOf: Self.u16BE(flags))
@@ -71,40 +72,55 @@ public nonisolated struct Frame: Equatable, Sendable {
 /// "stop this connection", per docs/guest-protocol.md.
 public nonisolated struct FrameDecoder: Sendable {
     private var buffer = Data()
+    /// Bytes already turned into frames. Extracting by advancing this offset (and
+    /// compacting only once it is large) instead of `removeFirst` per frame keeps a
+    /// feed that carries many frames from re-slicing the buffer for each one.
+    private var offset = 0
 
     public init() {}
 
     public mutating func feed(_ bytes: Data) throws -> [Frame] {
         buffer.append(bytes)
         var out: [Frame] = []
-        while buffer.count >= OVMC.headerSize {
-            guard buffer.prefix(4) == OVMC.magic else {
+        while buffer.count - offset >= OVMC.headerSize {
+            let base = buffer.startIndex + offset
+            guard buffer[base..<(base + 4)] == OVMC.magic else {
                 buffer = Data()
+                offset = 0
                 throw FrameError.badMagic
             }
-            let version = Frame.u16(buffer, 4)
-            let flags = Frame.u16(buffer, 8)
-            let length = Frame.u32(buffer, 10)
+            let version = Frame.u16(buffer, offset + 4)
+            let flags = Frame.u16(buffer, offset + 8)
+            let length = Frame.u32(buffer, offset + 10)
             if version != OVMC.currentVersion {
                 buffer = Data()
+                offset = 0
                 throw FrameError.unsupportedVersion(version)
             }
             if flags != 0 {
                 buffer = Data()
+                offset = 0
                 throw FrameError.reservedFlags(flags)
             }
             if length > UInt32(OVMC.maxPayload) {
                 buffer = Data()
+                offset = 0
                 throw FrameError.oversize(length)
             }
             let total = OVMC.headerSize + Int(length)
-            guard buffer.count >= total else { break }  // payload still arriving
-            let s = buffer.startIndex
+            guard buffer.count - offset >= total else { break }  // payload still arriving
             out.append(
                 Frame(
-                    version: version, type: Frame.u16(buffer, 6), flags: flags,
-                    payload: buffer.subdata(in: (s + OVMC.headerSize)..<(s + total))))
-            buffer.removeFirst(total)
+                    version: version, type: Frame.u16(buffer, offset + 6), flags: flags,
+                    payload: buffer.subdata(in: (base + OVMC.headerSize)..<(base + total))))
+            offset += total
+        }
+        if offset == buffer.count {
+            buffer = Data()
+            offset = 0
+        } else if offset >= 65536 {
+            buffer.removeFirst(offset)
+            offset = 0
         }
         return out
     }

@@ -48,17 +48,13 @@ nonisolated func serve(_ fd: Int32, dispatch: VmDispatch = vmOp) {
     UnixSocket.suppressSigpipe(fd: fd)
     let caller = Caller.of(fd)
     var decoder = FrameDecoder()
-    var buffer = Data()
     while true {
-        if buffer.isEmpty {
-            guard let more = UnixSocket.readChunk(fd: fd), !more.isEmpty else {
-                return  // peer closed or read failed
-            }
-            buffer.append(more)
+        guard let more = UnixSocket.readChunk(fd: fd), !more.isEmpty else {
+            return  // peer closed or read failed
         }
         do {
-            let frames = try decoder.feed(buffer)
-            buffer.removeAll()
+            // Straight into the decoder, which keeps whatever partial frame remains.
+            let frames = try decoder.feed(more)
             for frame in frames {
                 // A header-valid frame whose body does not decode is answered
                 // with `error` (correlation id 0) and the session continues

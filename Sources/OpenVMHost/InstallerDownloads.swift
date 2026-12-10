@@ -410,10 +410,16 @@ nonisolated final class InstallerDownloads: @unchecked Sendable {
             self.lock.lock()
             job.bytesDone = done
             job.bytesTotal = total ?? expected
+            // Speed samples at most 4×/second: this runs per received chunk, and a
+            // sample per chunk made the 4-second window thousands of entries long,
+            // each pruned from the front of the array. 0.25 s granularity is finer
+            // than the 1 s status polls that read it, and bounds the window to ~16.
             let now = Date().timeIntervalSinceReferenceDate
-            job.samples.append((now, done))
-            while let first = job.samples.first, now - first.time > 4, job.samples.count > 2 {
-                job.samples.removeFirst()
+            if job.samples.last.map({ now - $0.time >= 0.25 }) ?? true {
+                job.samples.append((now, done))
+                while let first = job.samples.first, now - first.time > 4, job.samples.count > 2 {
+                    job.samples.removeFirst()
+                }
             }
             self.lock.unlock()
         }

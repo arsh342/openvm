@@ -79,7 +79,7 @@ public nonisolated enum UnixSocket {
     public static func readExact(fd: Int32, _ n: Int) throws -> Data? {
         var data = Data()
         data.reserveCapacity(n)
-        var buf = [UInt8](repeating: 0, count: 4096)
+        var buf = [UInt8](repeating: 0, count: min(65536, n))
         while data.count < n {
             let want = min(buf.count, n - data.count)
             let got = Darwin.read(fd, &buf, want)
@@ -93,11 +93,11 @@ public nonisolated enum UnixSocket {
         return data
     }
 
-    // One POSIX chunk read (as much as arrived, up to 4 KB); nil on EOF/error.
+    // One POSIX chunk read (as much as arrived, up to 64 KB); nil on EOF/error.
     // Used by the daemon session reader — readExact() would stall waiting for n bytes.
     /// Reads what is available, or nil at end of stream.
     public static func readChunk(fd: Int32) -> Data? {
-        var buf = [UInt8](repeating: 0, count: 4096)
+        var buf = [UInt8](repeating: 0, count: 65536)
         var n = 0
         repeat { n = Darwin.read(fd, &buf, buf.count) } while n < 0 && errno == EINTR
         guard n > 0 else { return nil }
