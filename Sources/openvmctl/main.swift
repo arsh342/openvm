@@ -46,6 +46,12 @@ case "create":
             args.append((key, .text(mode)))
         } else if key == "variable-store-path" || key == "install-media" || key == "system-name" {
             args.append((key, .text(argv[i + 1])))
+        } else if key == "linux-tools" {
+            guard ["on", "off"].contains(argv[i + 1]) else {
+                print(usage)
+                exit(2)
+            }
+            args.append((key, .bool(argv[i + 1] == "on")))
         } else {
             print(usage)
             exit(2)
@@ -83,7 +89,7 @@ case "set":
             args.append((key, .text(mode)))
         case "variable-store-path":
             args.append((key, .text(argv[i + 1])))
-        case "clipboard-sync", "printing":
+        case "clipboard-sync", "printing", "linux-tools":
             guard ["on", "off"].contains(argv[i + 1]) else {
                 print(usage)
                 exit(2)

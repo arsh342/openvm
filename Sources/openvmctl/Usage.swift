@@ -3,7 +3,7 @@ import Foundation
 
 let usage = """
     Usage:
-      openvmctl create <name> [--cpus N] [--memoryMB N] [--diskSizeMB N] --boot-mode windows|linux-iso [--variable-store-path PATH] [--install-media MEDIA.raw|FILE.iso] [--system-name "Ubuntu 26.04"]
+      openvmctl create <name> [--cpus N] [--memoryMB N] [--diskSizeMB N] --boot-mode windows|linux-iso [--variable-store-path PATH] [--install-media MEDIA.raw|FILE.iso] [--system-name "Ubuntu 26.04"] [--linux-tools on|off]
       openvmctl list
       openvmctl info <name|uuid>
       openvmctl start <name|uuid>
@@ -24,7 +24,7 @@ let usage = """
       openvmctl delete <name|uuid>
       openvmctl suspend <name|uuid>
       openvmctl resume <name|uuid>
-      openvmctl set <name|uuid> [--cpus N] [--memoryMB N] [--tz Zone] [--boot-mode windows|linux-iso] [--variable-store-path PATH] [--clipboard-sync on|off] [--printing on|off]
+      openvmctl set <name|uuid> [--cpus N] [--memoryMB N] [--tz Zone] [--boot-mode windows|linux-iso] [--variable-store-path PATH] [--clipboard-sync on|off] [--printing on|off] [--linux-tools on|off]
       openvmctl clipboard push|pull <name|uuid>
       openvmctl file push <name|uuid> <host-path> [guest-name]
       openvmctl file pull <name|uuid> <guest-name> <host-path>
