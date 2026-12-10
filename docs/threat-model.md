@@ -62,7 +62,7 @@ messages.
 | Clipboard (Windows) | both | OVMC 8/9 | `ClipboardPolicy` (app; private items never leave) and `clipboardRefusal` (host, every client) | `ClipboardPolicyTests`, `GrantTests` | size | live |
 | Clipboard (Linux, tools installed) | both | OVMC 8/9 | `ClipboardPolicy` (app; private items never leave) and `clipboardRefusal` (host, every client) | `ClipboardPolicyTests`, `GrantTests` | size | live |
 | Clipboard (Linux, no tools) | both | framework Spice agent | at configuration, `GuestLinuxISO.clipboardConsoles` | — | no | next start |
-| Send to Mac (outbox) | guest → host | virtio-fs share | `OutboxRules.vet`, then again on the Mac in `OutboxIntake.place`; the watcher stops with the switch | `OutboxRulesTests`, `OutboxIntakeTests` | each file and refusal | live |
+| Send to Mac (outbox) | guest → host | virtio-fs share | `OutboxRules.names` before the move; `OutboxIntake.place` inspects what landed on the Mac in one walk; the watcher stops with the switch | `OutboxRulesTests`, `OutboxIntakeTests` | each file and refusal | live |
 | Print jobs | guest → host | OVMC 20/21, polled | `PrinterBridge.plan` (the switch), `Printing.parseJobs`, `Printing.refusal`, chunk size and `Printing.isPDF` in `PrinterBridge.take` | `PrintingTests`, `GrantTests` | each job and refusal | live |
 | `file pull`, display capture | guest → host | OVMC 10/11, 24/25 | the protocol carries a basename only (`[A-Za-z0-9._-]+`); the user starts it and picks the Mac path | `test-file-agent` | each file | — |
 | Drag in, `file push`, shares added | host → guest | virtio-fs, OVMC 10/18 | the user starts it; `DragDrop.itemNames` | `DragDropTests`, `SharedFoldersTests` | each file | — |
@@ -73,9 +73,9 @@ messages.
 
 ## The checklist (spec chapter 13 §14)
 
-* **Path escape.** No guest value becomes a host path. Outbox names pass `DragDrop.validItemName`, entries are
-  found with `lstat` and links are refused, and the set is checked again once it is on the Mac, where the guest
-  cannot change it. A print job is saved under its guest-given name only if `Printing.validJobName` accepts it (a plain token of at most 160 characters); `Printing.parseJobs` drops any other. File
+* **Path escape.** No guest value becomes a host path. Outbox names pass `DragDrop.validItemName` before the
+  move, and once the set is on the Mac — where the guest cannot change it — its entries are inspected with
+  `lstat` (links refused, nested names and sizes checked) before anything is kept. A print job is saved under its guest-given name only if `Printing.validJobName` accepts it (a plain token of at most 160 characters); `Printing.parseJobs` drops any other. File
   transfer carries a basename the agent resolves inside its own staging folder.
 * **Capability escalation.** A switch that is off stops its flow in the host, whichever client asks
   (`GrantTests`). A guest cannot start a flow. The microphone is attached only for the app's own process
@@ -89,7 +89,7 @@ messages.
 * **The print chunk check has no test.** `PrinterBridge.take` refuses a chunk larger than it asked for, but the
   path needs a live guest.
 * **What a guest keeps after the host moves a file.** If the framework's virtio-fs keeps a guest's open handle on
-  a file after the host renames it, the guest could still write to it. The second check in `OutboxIntake.place`
+  a file after the host renames it, the guest could still write to it. The inspection in `OutboxIntake.place`
   catches a change made before it runs; not after. This has not been measured.
 
 ## Changing this file

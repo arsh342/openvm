@@ -57,7 +57,8 @@ nonisolated final class OutboxWatcher: @unchecked Sendable {
         source = DispatchSource.makeFileSystemObjectSource(
             fileDescriptor: fd, eventMask: [.write, .rename, .extend], queue: queue)
         let stopped = self.stopped
-        let handle: @Sendable () -> Void = {
+        let scans = ScanCoalescer(queue: queue)
+        let scan: @Sendable () -> Void = {
             // Cancelling the source does not recall a scan already queued, and turning the outbox off
             // must mean nothing more is taken.
             guard !stopped.isSet else { return }
@@ -75,6 +76,10 @@ nonisolated final class OutboxWatcher: @unchecked Sendable {
                 }
             }
         }
+        // A burst of filesystem events (a guest writing many files) asks for a scan
+        // each time; the coalescer folds a burst into the one queued scan, plus at
+        // most one follow-up for whatever arrived while it ran.
+        let handle: @Sendable () -> Void = { scans.request(scan) }
         source.setEventHandler(handler: handle)
         source.setCancelHandler { close(fd) }
         source.resume()
@@ -97,6 +102,30 @@ nonisolated final class OutboxWatcher: @unchecked Sendable {
             .volumeAvailableCapacityForImportantUsage ?? 0
         let bytes = UInt64(max(0, free))
         return bytes > reserve ? bytes - reserve : 0
+    }
+}
+
+/// Folds repeated scan requests into one queued run: while a scan is queued, more
+/// requests are dropped (the queued scan will see their changes); the flag clears
+/// before the scan runs, so changes made during it queue exactly one follow-up.
+nonisolated final class ScanCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue: DispatchQueue
+    private var scheduled = false
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    func request(_ work: @escaping @Sendable () -> Void) {
+        let already = lock.withLock { () -> Bool in
+            if scheduled { return true }
+            scheduled = true
+            return false
+        }
+        guard !already else { return }
+        queue.async {
+            self.lock.withLock { self.scheduled = false }
+            work()
+        }
     }
 }
 

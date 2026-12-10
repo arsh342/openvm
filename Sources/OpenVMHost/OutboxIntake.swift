@@ -3,8 +3,8 @@
 // The protocol is small. The guest tool builds a set in a hidden folder, `.incoming-<id>`, writes
 // `.ready` (the names of the top-level items, one per line) as the last file, and renames the folder
 // to `<id>`. A rename is one event on the outbox, so nothing here polls, and a set without `.ready`
-// is never taken. The guest is untrusted: OutboxRules vets every name and entry first, and a set that
-// fails is deleted whole.
+// is never taken. The guest is untrusted: manifest names are vetted before the move, and what lands
+// on the Mac is inspected there (see `place`); a set that fails either is deleted whole.
 import Darwin
 import Foundation
 import OpenVMCore
@@ -40,18 +40,25 @@ nonisolated enum OutboxIntake {
     }
 
     private static func take(set: URL, manifest: String, into destination: URL, maxBytes: UInt64) -> Result {
-        switch OutboxRules.vet(manifest: manifest, root: set, maxBytes: maxBytes) {
+        // Names only, here: a full vet now would walk the set in the guest's folder,
+        // where the guest can still change it, and everything would be checked again
+        // after the move anyway. `place` does the one real inspection where the guest
+        // cannot reach, and refuses (removing what it placed) if the set is not clean.
+        switch OutboxRules.names(in: manifest) {
         case .failure(let problem):
             return .rejected(problem.description)
-        case .success(let items):
-            return place(items, into: destination, maxBytes: maxBytes)
+        case .success(let names):
+            return place(names.map { set.appendingPathComponent($0) }, into: destination, maxBytes: maxBytes)
         }
     }
 
-    /// Moves vetted items to the Mac, then vets them again where they landed. Between the first check and the
-    /// move the set still sits in the guest's shared folder, so the guest can swap a file for a link or grow it
-    /// past the cap. The guest cannot reach `destination`, so the second check is final. If it fails, only what
-    /// this call placed is removed; the files are marked as downloaded only once they pass.
+    /// Moves items to the Mac, then inspects what landed in a single walk — types,
+    /// nested names and the size budget, collecting every URL on the way for the
+    /// quarantine marking. The set sits in the guest's shared folder until the move,
+    /// so the guest can swap a file for a link or grow it past the cap in between;
+    /// checking once, where the guest cannot reach, is both final and one walk
+    /// instead of three (vet, re-vet, quarantine). If the walk refuses, only what
+    /// this call placed is removed; files are marked downloaded only once they pass.
     static func place(_ items: [URL], into destination: URL, maxBytes: UInt64) -> Result {
         let fm = FileManager.default
         var placed: [URL] = []
@@ -66,15 +73,49 @@ nonisolated enum OutboxIntake {
             for url in placed { try? fm.removeItem(at: url) }
             return .rejected("could not save the files: \(error.localizedDescription)")
         }
-        let names = placed.map(\.lastPathComponent)
-        if case .failure(let problem) = OutboxRules.vet(
-            manifest: names.joined(separator: "\n"), root: destination, maxBytes: maxBytes)
-        {
-            for url in placed { try? fm.removeItem(at: url) }
-            return .rejected("\(problem.description) (it changed after it was checked)")
+        var inspected: [URL] = []
+        var budget = maxBytes
+        for url in placed {
+            if let problem = inspect(url, shown: url.lastPathComponent, budget: &budget, into: &inspected) {
+                for placedURL in placed { try? fm.removeItem(at: placedURL) }
+                return .rejected(problem.description)
+            }
         }
-        for url in placed { quarantine(url) }
-        return .received(names)
+        quarantineAll(inspected)
+        return .received(placed.map(\.lastPathComponent))
+    }
+
+    /// One post-move walk: plain files and folders only (lstat, never following a
+    /// link), valid nested names, cumulative size within `budget`. Appends every URL
+    /// visited — roots included — so quarantine needs no walk of its own.
+    private static func inspect(
+        _ url: URL, shown: String, budget: inout UInt64, into urls: inout [URL]
+    ) -> OutboxProblem? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return .missing(shown) }
+        urls.append(url)
+        switch info.st_mode & S_IFMT {
+        case S_IFREG:
+            let size = UInt64(max(0, info.st_size))
+            guard size <= budget else { return .tooLarge }
+            budget -= size
+            return nil
+        case S_IFDIR:
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else {
+                return .notPlain(shown)
+            }
+            for child in names.sorted() {
+                guard DragDrop.validItemName(child) else { return .badName(child) }
+                if let problem = inspect(
+                    url.appendingPathComponent(child), shown: shown + "/" + child, budget: &budget, into: &urls)
+                {
+                    return problem
+                }
+            }
+            return nil
+        default:
+            return .notPlain(shown)
+        }
     }
 
     /// `name`, or `name 2`, `name 3`… with the extension kept, so nothing already there is replaced.
@@ -96,15 +137,12 @@ nonisolated enum OutboxIntake {
 
     private static let attribute = "com.apple.quarantine"
 
-    /// Marks a received file, and everything under a received folder, as downloaded, so Gatekeeper
-    /// treats a program from a guest as it would one from a browser.
-    static func quarantine(_ root: URL) {
+    /// Marks received files as downloaded, so Gatekeeper treats a program from a
+    /// guest as it would one from a browser. The URLs come from the inspection walk
+    /// in `place`, so this marking costs no walk of its own.
+    private static func quarantineAll(_ urls: [URL]) {
         let value = "0083;\(String(Int(Date().timeIntervalSince1970), radix: 16));openVM;"
-        var targets = [root]
-        if let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) {
-            for case let url as URL in walk { targets.append(url) }
-        }
-        for url in targets {
+        for url in urls {
             _ = value.withCString { setxattr(url.path, attribute, $0, strlen($0), 0, XATTR_NOFOLLOW) }
         }
     }

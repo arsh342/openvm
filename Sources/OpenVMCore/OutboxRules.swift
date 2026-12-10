@@ -31,28 +31,42 @@ public nonisolated enum OutboxProblem: Error, Equatable, CustomStringConvertible
 public nonisolated enum OutboxRules {
     public static let maxItems = DragDrop.maxItems
 
-    /// The items a `.ready` manifest names, as URLs under `root`, or why they cannot be taken.
-    /// `maxBytes` bounds the total size of every file inside them.
-    public static func vet(manifest: String, root: URL, maxBytes: UInt64) -> Result<[URL], OutboxProblem> {
+    /// The names a `.ready` manifest lists, checked as names only (count, duplicates,
+    /// validity) — no filesystem walk. `OutboxIntake` moves first and inspects what
+    /// landed on the Mac in one walk; this is all it needs beforehand.
+    public static func names(in manifest: String) -> Result<[String], OutboxProblem> {
         let names = manifest.split(separator: "\n", omittingEmptySubsequences: true).map {
             String($0).precomposedStringWithCanonicalMapping
         }
         guard !names.isEmpty else { return .failure(.nothingToSend) }
         guard names.count <= maxItems else { return .failure(.tooManyItems) }
         var seen = Set<String>()
-        var items: [URL] = []
-        var total: UInt64 = 0
         for name in names {
             guard DragDrop.validItemName(name) else { return .failure(.badName(name)) }
             guard seen.insert(name).inserted else { return .failure(.duplicate(name)) }
-            let url = root.appendingPathComponent(name)
-            switch measure(url, shown: name, budget: maxBytes &- total) {
-            case .success(let bytes): total += bytes
-            case .failure(let problem): return .failure(problem)
-            }
-            items.append(url)
         }
-        return .success(items)
+        return .success(names)
+    }
+
+    /// The items a `.ready` manifest names, as URLs under `root`, or why they cannot be taken.
+    /// `maxBytes` bounds the total size of every file inside them.
+    public static func vet(manifest: String, root: URL, maxBytes: UInt64) -> Result<[URL], OutboxProblem> {
+        switch names(in: manifest) {
+        case .failure(let problem):
+            return .failure(problem)
+        case .success(let names):
+            var items: [URL] = []
+            var total: UInt64 = 0
+            for name in names {
+                let url = root.appendingPathComponent(name)
+                switch measure(url, shown: name, budget: maxBytes &- total) {
+                case .success(let bytes): total += bytes
+                case .failure(let problem): return .failure(problem)
+                }
+                items.append(url)
+            }
+            return .success(items)
+        }
     }
 
     /// The bytes in a plain file, or in a folder and everything in it. Never follows a link.
