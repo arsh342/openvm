@@ -353,8 +353,30 @@ nonisolated enum GuestChannel {
     /// can take minutes (package installs); a working agent restarts itself
     /// right after replying, so callers re-ping to confirm it is back.
     static func toolsInstall(_ g: LiveGuest) throws {
-        _ = try pooledExchange(
-            g, kind: toolsKind, body: .map([("op", .text("install"))]), timeoutSeconds: 600)
+        // The install runs in the background in the guest (pending reply, then
+        // status polls): package installs take minutes, and blocking the agent's
+        // serve thread that long wedges every other op behind it. An agent from
+        // before the status half existed answers the install synchronously with
+        // no pending field, which is also complete.
+        let first = try pooledExchange(
+            g, kind: toolsKind, body: .map([("op", .text("install"))]), timeoutSeconds: 30)
+        guard case .map(let fields) = first, DaemonClient.field(fields, "pending") == .bool(true)
+        else { return }
+        let deadline = Date().addingTimeInterval(600)
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: 2)
+            let reply = try pooledExchange(
+                g, kind: toolsKind, body: .map([("op", .text("status"))]), timeoutSeconds: 10,
+                acceptError: true)
+            guard case .map(let status) = reply else {
+                throw GuestBootError.failure("guest tools status was not understood")
+            }
+            if case .text(let error)? = DaemonClient.field(status, "error") {
+                throw GuestBootError.failure(error)
+            }
+            if DaemonClient.field(status, "pending") != .bool(true) { return }
+        }
+        throw GuestBootError.failure("tools installer timed out")
     }
 
     /// One camera exchange against the guest agent (start/stop/status reply

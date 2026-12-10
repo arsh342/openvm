@@ -97,6 +97,15 @@ static void test_install_runs_the_staged_script(void) {
     snprintf(marker, sizeof marker, "%s/installed-marker", OPENVM_SHARE_PARENT);
     snprintf(envfile, sizeof envfile, "%s/install-env.txt", OPENVM_SHARE_PARENT);
     op("install");
+    /* Backgrounded: pending at once, the finish arrives through status. */
+    assert(!reply_has("error"));
+    assert(reply_has("pending"));
+    for (int i = 0; i < 100 && access(marker, F_OK) != 0; i++) {
+        op("status");
+        assert(!reply_has("error"));
+        usleep(100000);
+    }
+    op("status");
     assert(!reply_has("error"));
     assert(access(marker, F_OK) == 0);
     char contents[512];

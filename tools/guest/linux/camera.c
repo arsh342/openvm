@@ -188,7 +188,9 @@ static void handle_camera(int fd, const uint8_t *body, const struct ovmc_pair *p
             return;
         }
         camera_close();
-        int out = open(dev, O_WRONLY | O_CLOEXEC);
+        /* Non-blocking: a write with no consumer attached must never wedge the
+         * serve thread (the host drops frames latest-wins anyway). */
+        int out = open(dev, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
         if (out < 0 || camera_set_format(out, (uint32_t)w, (uint32_t)h) != 0) {
             if (out >= 0)
                 close(out);
@@ -235,6 +237,8 @@ static void handle_camera(int fd, const uint8_t *body, const struct ovmc_pair *p
             if (n < 0) {
                 if (errno == EINTR)
                     continue;
+                if (errno == EAGAIN)
+                    break; /* no consumer ready: drop the rest of this frame */
                 camera_reply(fd, cid, "writing to the virtual camera failed", -1, NULL);
                 return;
             }
