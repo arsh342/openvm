@@ -51,9 +51,11 @@ public nonisolated struct VmRecord: Codable, Sendable, Equatable {
     public var createdAt: String  // ISO8601; the registry stays human-readable
 
     /// Whether the clipboard is shared with this VM. A record from before the setting existed
-    /// has none, and that means on, except for a guest installed from its own ISO: its clipboard goes
-    /// through the framework's Spice agent, which shares passwords too, so it waits to be asked.
-    public var syncsClipboard: Bool { clipboardSync ?? (bootMode != .linuxISO) }
+    /// has none, and that means on, except for a guest installed from its own ISO without the
+    /// tools: its clipboard goes through the framework's Spice agent, which shares passwords
+    /// too, so it waits to be asked. With the tools ISO attached (the default for new linux-iso
+    /// VMs) the agent path applies the same private-item filtering as Windows, so it defaults on.
+    public var syncsClipboard: Bool { clipboardSync ?? (bootMode != .linuxISO || installsTools) }
 
     /// Whether the tools ISO is attached at boot. Records from before the setting existed have
     /// none, and mean off; `create` sets it for new linux-iso VMs, so they offer the tools.

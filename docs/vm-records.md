@@ -18,7 +18,7 @@ per-VM config file yet; the record *is* the config.
   "memoryMB":  4096,                   // ≥128
   "diskPath":  "…/disks/srv1/disk.raw", // present iff a raw disk was provisioned
   "timezone":  "Europe/Berlin",         // optional IANA zone; absent = guest default
-  "clipboardSync": true,                 // optional; share the clipboard with this VM; absent = true, false for linux-iso
+  "clipboardSync": true,                 // optional; share the clipboard with this VM; absent = true, false for linux-iso without tools
   "outbox":    true,                       // optional; take files the guest sends to the Mac; absent = true
   "printing":  true,                       // optional; publish the Mac's printers and collect print jobs; absent = true
   "linuxTools": true,                      // optional; attach the tools ISO to a linux-iso VM at boot; absent = false (create sets it for new linux-iso VMs)
