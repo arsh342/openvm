@@ -5,7 +5,12 @@ import OpenVMCore
 nonisolated func listenerLoop(fd: Int32) {
     while true {
         let client = UnixSocket.acceptOne(fd: fd)
-        guard client >= 0 else { continue }
+        guard client >= 0 else {
+            // Accept failed (EMFILE under a connect flood, a signal): back off briefly
+            // instead of spinning a core on retries. Normal accepts never reach here.
+            Thread.sleep(forTimeInterval: 0.05)
+            continue
+        }
         // One thread per connection: a boot can take an hour, and the app and the CLI
         // are both clients. The VMs and the registry are what they share, and both lock.
         Thread.detachNewThread {
