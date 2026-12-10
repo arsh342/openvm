@@ -132,8 +132,8 @@ static void test_enter_needs_a_session(void) {
 }
 
 static void test_files_and_trees_land_on_the_desktop(void) {
-    const char *items[] = {"note.txt", "tree", "Résumé final.pdf"};
-    drop("dtest", items, 3);
+    const char *items[] = {"note.txt", "tree", "Résumé final.pdf", "run.sh", "ro.txt"};
+    drop("dtest", items, 5);
     assert(!reply_has("error"));
     wait_done();
     assert(!reply_has("error"));
@@ -143,6 +143,13 @@ static void test_files_and_trees_land_on_the_desktop(void) {
     /* The link is copied as a link, never followed. */
     struct stat st;
     char path[600];
+    /* Modes survive the copy (minus umask): the script stays executable, and the
+     * read-only file copies fine and stays read-only. */
+    assert(exists("run.sh") && exists("ro.txt"));
+    snprintf(path, sizeof path, "%s/Desktop/run.sh", OPENVM_DROP_HOME);
+    assert(lstat(path, &st) == 0 && (st.st_mode & 0111) != 0);
+    snprintf(path, sizeof path, "%s/Desktop/ro.txt", OPENVM_DROP_HOME);
+    assert(lstat(path, &st) == 0 && (st.st_mode & 0222) == 0);
     snprintf(path, sizeof path, "%s/Desktop/tree/escape", OPENVM_DROP_HOME);
     assert(lstat(path, &st) == 0 && S_ISLNK(st.st_mode));
     assert(!exists(".openvm-drop-0"));

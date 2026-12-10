@@ -82,14 +82,133 @@ static int drop_session_user(uid_t *uid) {
     return found;
 }
 
-static uint64_t g_tree_bytes;
+static mode_t drop_umask(void) {
+    mode_t m = umask(0);
+    umask(m);
+    return m;
+}
 
-static int tree_bytes_visit(const char *path, const struct stat *st, int type, struct FTW *ftw) {
-    (void)path;
-    (void)ftw;
-    if (type == FTW_F && S_ISREG(st->st_mode))
-        g_tree_bytes += (uint64_t)st->st_size;
-    return 0;
+/* Removes a partly copied tree. Never follows a link: entries are found with
+ * lstat, and only plain folders are descended into. */
+static void drop_remove_tree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0)
+        return;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *d = opendir(path);
+        if (d != NULL) {
+            struct dirent *e;
+            while ((e = readdir(d)) != NULL) {
+                if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+                    continue;
+                char child[768];
+                if (snprintf(child, sizeof child, "%s/%s", path, e->d_name) < (int)sizeof child)
+                    drop_remove_tree(child);
+            }
+            closedir(d);
+        }
+        rmdir(path);
+    } else {
+        unlink(path);
+    }
+}
+
+/* Copies one regular file, counting the bytes read. The destination gets the
+ * source mode minus the umask (what `cp` without -p produces), applied with
+ * fchmod after the copy so a read-only source still copies. O_NOFOLLOW on both
+ * sides: a link swapped in after the check is refused, not followed. */
+static int drop_copy_file(const char *src, const char *dst, uint64_t *bytes) {
+    int in = open(src, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0)
+        return -1;
+    struct stat now;
+    if (fstat(in, &now) != 0 || !S_ISREG(now.st_mode)) {
+        close(in);
+        return -1;
+    }
+    int out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (out < 0) {
+        close(in);
+        return -1;
+    }
+    char buf[65536];
+    int rc = 0;
+    for (;;) {
+        ssize_t n = read(in, buf, sizeof buf);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            rc = -1;
+            break;
+        }
+        if (n == 0)
+            break;
+        *bytes += (uint64_t)n;
+        for (ssize_t off = 0; off < n;) {
+            ssize_t w = write(out, buf + off, (size_t)(n - off));
+            if (w < 0) {
+                if (errno == EINTR)
+                    continue;
+                rc = -1;
+                break;
+            }
+            off += w;
+        }
+        if (rc != 0)
+            break;
+    }
+    if (rc == 0 && fchmod(out, (now.st_mode & 0777) & ~drop_umask()) != 0)
+        rc = -1;
+    if (close(out) != 0 && rc == 0)
+        rc = -1;
+    close(in);
+    return rc;
+}
+
+/* Copies a dropped item in-process, counting regular-file bytes as it goes:
+ * one pass instead of a `cp` process per item plus a second walk just to
+ * count. Folders are created writable (a read-only source folder must still
+ * accept its children) and chmodded to their final mode afterwards; links
+ * are copied as links, never followed; anything else (a fifo, a device)
+ * fails the item. */
+static int drop_copy_tree(const char *src, const char *dst, uint64_t *bytes, int depth) {
+    struct stat st;
+    if (lstat(src, &st) != 0)
+        return -1;
+    if (S_ISREG(st.st_mode))
+        return drop_copy_file(src, dst, bytes);
+    if (S_ISLNK(st.st_mode)) {
+        char target[4096];
+        ssize_t n = readlink(src, target, sizeof target - 1);
+        if (n < 0 || (size_t)n >= sizeof target - 1)
+            return -1;
+        target[n] = '\0';
+        return symlink(target, dst) == 0 ? 0 : -1;
+    }
+    if (!S_ISDIR(st.st_mode) || depth >= 64)
+        return -1;
+    if (mkdir(dst, (st.st_mode & 0777) | 0700) != 0)
+        return -1;
+    DIR *d = opendir(src);
+    if (d == NULL)
+        return -1;
+    int rc = 0;
+    struct dirent *e;
+    while (rc == 0 && (e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+            continue;
+        char s[768], t[768];
+        if (snprintf(s, sizeof s, "%s/%s", src, e->d_name) >= (int)sizeof s ||
+            snprintf(t, sizeof t, "%s/%s", dst, e->d_name) >= (int)sizeof t) {
+            rc = -1;
+            break;
+        }
+        rc = drop_copy_tree(s, t, bytes, depth + 1);
+    }
+    closedir(d);
+    if (rc == 0 && chmod(dst, (st.st_mode & 0777) & ~drop_umask()) != 0)
+        rc = -1;
+    return rc;
 }
 
 /* "name.txt" -> "name (2).txt", the way a file manager would. */
@@ -143,28 +262,14 @@ static void drop_copy(const char *share, char items[][DROP_NAME_MAX], long count
             dprintf(results, "err could not place %s\n", items[i]);
             _exit(1);
         }
-        pid_t cp = fork();
-        if (cp == 0) {
-            execlp("cp", "cp", "-RP", "--", src, tmp, (char *)NULL);
-            _exit(127);
-        }
-        int status = 1;
-        if (cp < 0 || waitpid(cp, &status, 0) < 0 || !WIFEXITED(status) ||
-            WEXITSTATUS(status) != 0 || rename(tmp, final) != 0) {
+        uint64_t bytes = 0;
+        if (drop_copy_tree(src, tmp, &bytes, 0) != 0 || rename(tmp, final) != 0) {
             /* Never leave half a copy on the user's Desktop. */
-            pid_t rm = fork();
-            if (rm == 0) {
-                execlp("rm", "rm", "-rf", "--", tmp, (char *)NULL);
-                _exit(127);
-            }
-            if (rm > 0)
-                waitpid(rm, NULL, 0);
+            drop_remove_tree(tmp);
             dprintf(results, "err could not copy %s\n", items[i]);
             _exit(1);
         }
-        g_tree_bytes = 0;
-        nftw(final, tree_bytes_visit, 16, FTW_PHYS);
-        dprintf(results, "ok %llu %s\n", (unsigned long long)g_tree_bytes, strrchr(final, '/') + 1);
+        dprintf(results, "ok %llu %s\n", (unsigned long long)bytes, strrchr(final, '/') + 1);
     }
     _exit(0);
 }
