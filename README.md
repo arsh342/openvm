@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/app-icon.png" alt="openVM icon" width="120">
+<img src="docs/images/app-icon.png?v=2" alt="openVM icon" width="120">
 
 # openVM
 
