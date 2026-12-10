@@ -8,7 +8,7 @@ import OpenVMCore
 
 enum VMCommand: String, CaseIterable {
     case open, power, restart, pause
-    case shareClipboard, acceptFiles, shareFolder, ejectInstaller
+    case shareClipboard, acceptFiles, shareFolder, ejectInstaller, installTools
     case settings, delete
 }
 
@@ -94,6 +94,13 @@ extension VMCommand {
             return VMCommandState(
                 title: defaultTitle, symbol: defaultSymbol,
                 enabled: vm.installerAttached && vm.state == .stopped && idle)
+        // Linux only: enables the tools ISO, or installs/updates the tools from the Mac
+        // when the guest agent is already answering.
+        case .installTools:
+            return VMCommandState(
+                title: vm.tools ? "Update Linux Tools…" : "Install Linux Tools…",
+                symbol: defaultSymbol,
+                enabled: vm.bootMode == .linuxISO && idle && vm.state != .starting && vm.state != .stopping)
         case .settings: return VMCommandState(title: defaultTitle, symbol: defaultSymbol, enabled: true)
         // A running or paused VM cannot be deleted, nor one the host is busy with.
         case .delete:
@@ -112,6 +119,7 @@ extension VMCommand {
         case .acceptFiles: return "Accept Files from the VM"
         case .shareFolder: return "Share Folder…"
         case .ejectInstaller: return "Eject Installer"
+        case .installTools: return "Install Linux Tools…"
         case .settings: return "Settings…"
         case .delete: return "Delete…"
         }
@@ -127,6 +135,7 @@ extension VMCommand {
         case .acceptFiles: return "tray.and.arrow.down"
         case .shareFolder: return "folder.badge.plus"
         case .ejectInstaller: return "eject"
+        case .installTools: return "square.and.arrow.down"
         case .settings: return "gearshape"
         case .delete: return "trash"
         }
@@ -153,7 +162,7 @@ extension VMCommand {
 
     static let devices: [MenuEntry] = [
         .command(.shareClipboard), .command(.acceptFiles), .separator, .command(.shareFolder),
-        .command(.ejectInstaller),
+        .command(.ejectInstaller), .command(.installTools),
     ]
 
     /// The Virtual Machine menu in the menu bar.
@@ -219,6 +228,7 @@ extension VMCommand {
         case .acceptFiles: await model.setOutbox(vm, !vm.outbox)
         case .shareFolder: context.shareFolder(vm)
         case .ejectInstaller: await model.ejectInstaller(vm)
+        case .installTools: await model.installLinuxTools(vm, openWindow: context.openWindow)
         case .settings: context.showSettings(vm)
         case .delete: context.confirmDelete(vm)
         }

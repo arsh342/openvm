@@ -39,6 +39,8 @@ final class VMSettingsModel: ObservableObject {
     @Published var error: String?
     /// A slow request is running (turning sound on takes up to two minutes).
     @Published private(set) var working = false
+    /// Guidance or a result line for the tools install action, shown under its button.
+    @Published private(set) var toolsNote: String?
 
     private let transport: any HostTransport
     private let devices: DevicePreferences
@@ -243,6 +245,49 @@ final class VMSettingsModel: ObservableObject {
             let fields = try? await transport.send("audio", [("id", .text(vm.uuid)), ("op", .text("status"))])
         else { return }
         soundState = GuestAudioStatus(.map(fields))?.state
+    }
+
+    /// Gets the Linux guest tools into this VM from the Mac, as far as its state
+    /// allows (see `VMListModel.installLinuxTools`, the menu-bar twin of this):
+    /// turns the tools ISO on if it is off; when the guest agent answers, runs
+    /// the install/update from here; otherwise says the one in-guest step a
+    /// first install still needs.
+    func installToolsNow() async {
+        guard vm.bootMode == .linuxISO else { return }
+        working = true
+        defer { working = false }
+        error = nil
+        if !vm.linuxTools {
+            do {
+                _ = try await transport.send("set", [("id", .text(vm.uuid)), ("linux-tools", .bool(true))])
+            } catch {
+                self.error = "\(error)"
+                return
+            }
+            toolsNote =
+                vm.state == .running
+                ? "Tools enabled. Restart the VM so the tools ISO attaches, then double-click "
+                    + "“Install openVM Tools” on the disc (asks the guest password once), then log out and back in."
+                : "Tools enabled: the tools ISO attaches at the next start. Start the VM, then double-click "
+                    + "“Install openVM Tools” on the OPENVMLINUXTOOLS disc (asks the guest password once), "
+                    + "then log out and back in."
+            return
+        }
+        if vm.state == .running && vm.tools {
+            do {
+                _ = try await transport.send("tools-install", [("id", .text(vm.uuid))])
+                toolsNote = "Tools updated in the guest."
+            } catch {
+                self.error = "\(error)"
+            }
+            return
+        }
+        toolsNote =
+            vm.state == .running
+            ? "Double-click “Install openVM Tools” on the OPENVMLINUXTOOLS disc in the guest "
+                + "(asks the guest password once), then log out and back in."
+            : "Start the VM, then double-click “Install openVM Tools” on the OPENVMLINUXTOOLS disc "
+                + "(asks the guest password once), then log out and back in."
     }
 
     private func act(_ body: () async throws -> Void) async {

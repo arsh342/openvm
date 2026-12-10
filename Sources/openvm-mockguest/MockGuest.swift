@@ -93,8 +93,13 @@ final class MockGuest {
             return .error(
                 .unknownType, message: "mock guest does not implement display modeset",
                 correlationId: e.correlationId)
+        case .toolsRequest:
+            return .error(
+                .unknownType, message: "mock guest does not implement tools install",
+                correlationId: e.correlationId)
         case .error, .echoReply, .helloReply, .vmReply, .clipboardReply, .fileReply, .timesyncReply,
-            .sharedReply, .suspendReply, .dragReply, .printerReply, .audioReply, .displayReply:
+            .sharedReply, .suspendReply, .dragReply, .printerReply, .audioReply, .displayReply,
+            .toolsReply:
             return .error(
                 .unknownType, message: "only the opener drives; this side answers",
                 correlationId: e.correlationId)

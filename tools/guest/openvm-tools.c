@@ -109,6 +109,7 @@ static const struct ovmc_pair *find_pair(const uint8_t *body, const struct ovmc_
 #include "linux/printers.c"
 #include "linux/audio.c"
 #include "linux/display.c"
+#include "linux/tools-install.c"
 
 static void serve(int fd, uint8_t *ring) {
     uint8_t head[OVMC_FRAME_HEADER];
@@ -281,6 +282,9 @@ static void serve(int fd, uint8_t *ring) {
         case T_DISPLAY_REQUEST:
             handle_display(fd, body, pairs, npairs, cid);
             break;
+        case T_TOOLS_REQUEST:
+            handle_tools(fd, body, pairs, npairs, cid);
+            break;
         case T_HELLO_REPLY:
         case T_ECHO_REPLY:
         case T_CLIPBOARD_REPLY:
@@ -288,6 +292,7 @@ static void serve(int fd, uint8_t *ring) {
         case T_TIMESYNC_REPLY:
         case T_SHARED_REPLY:
         case T_SUSPEND_REPLY:
+        case T_TOOLS_REPLY:
             emit_error(fd, cid, OVMC_ERR_UNKNOWN_TYPE, "reply type on the request channel");
             break;
         default:

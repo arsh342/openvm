@@ -29,6 +29,8 @@ public nonisolated enum MessageType: UInt16, Sendable {
     case audioReply = 23  // ← guest: {running: bool, error?: text}
     case displayRequest = 24  // → guest: {width: uint, height: uint, scale?: uint}
     case displayReply = 25  // ← guest: {width: uint, height: uint, error?: text}
+    case toolsRequest = 26  // → guest: {op: "install"}; agent runs the staged installer
+    case toolsReply = 27  // ← guest: {error?: text}
 }
 
 extension Envelope {

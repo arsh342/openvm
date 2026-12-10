@@ -3,6 +3,7 @@
 // installing Linux tools use.
 //
 //   guest/linux/tools.iso               the Linux guest-tools ISO (agent + installer)
+//   guest/linux/tools/                  the same files unpacked, for host-staged installs
 import Foundation
 
 nonisolated enum GuestPayload {
@@ -43,4 +44,31 @@ nonisolated enum GuestPayload {
     }
 
     static var linuxToolsISO: URL? { linuxToolsISO(in: root) }
+
+    /// The files the tools installer stages into a guest, in install order:
+    /// name → payload file. Flat by construction (the file service stages
+    /// basenames). Keep in step with `install.sh`'s own file list.
+    static let linuxToolsStageFiles = [
+        "openvm-tools",
+        "openvm-send",
+        "openvm-clipboard-backend.sh",
+        "openvm-clipboard-session.sh",
+        "openvm-display-backend.sh",
+        "openvm-print-backend",
+        "openvm-pdf.ppd",
+        "openvm-tools.service",
+        "install.sh",
+    ]
+
+    /// The unpacked tools payload directory, only if every staged file is present.
+    static func linuxToolsFiles(in root: URL?) -> URL? {
+        guard let dir = root?.appendingPathComponent("linux/tools") else { return nil }
+        for name in linuxToolsStageFiles {
+            guard FileManager.default.fileExists(atPath: dir.appendingPathComponent(name).path)
+            else { return nil }
+        }
+        return dir
+    }
+
+    static var linuxToolsFiles: URL? { linuxToolsFiles(in: root) }
 }

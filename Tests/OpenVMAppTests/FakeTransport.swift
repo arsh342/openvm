@@ -77,7 +77,7 @@ nonisolated final class FakeTransport: HostTransport, @unchecked Sendable {
     static func row(
         _ name: String, state: String = "stopped", activity: String? = nil, bootMode: String = "windows",
         cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil,
-        printing: Bool? = nil
+        printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil
     ) -> CBOR {
         var fields: [(key: String, value: CBOR)] = [
             ("name", .text(name)), ("state", .text(state)), ("uuid", .text("uuid-\(name)")),
@@ -88,11 +88,13 @@ nonisolated final class FakeTransport: HostTransport, @unchecked Sendable {
         if let clipboardSync { fields.append(("clipboardSync", .bool(clipboardSync))) }
         if let outbox { fields.append(("outbox", .bool(outbox))) }
         if let printing { fields.append(("printing", .bool(printing))) }
+        if let linuxTools { fields.append(("linuxTools", .bool(linuxTools))) }
+        if let tools { fields.append(("tools", .bool(tools))) }
         return .map(fields)
     }
 
-    static func summary(_ name: String = "w", state: String = "stopped", bootMode: String = "windows", cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil, printing: Bool? = nil) -> VmSummary {
-        VmSummary(row: row(name, state: state, bootMode: bootMode, cpus: cpus, memoryMB: memoryMB, timezone: timezone, clipboardSync: clipboardSync, outbox: outbox, printing: printing))!
+    static func summary(_ name: String = "w", state: String = "stopped", bootMode: String = "windows", cpus: UInt64 = 4, memoryMB: UInt64 = 4096, timezone: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil, printing: Bool? = nil, linuxTools: Bool? = nil, tools: Bool? = nil) -> VmSummary {
+        VmSummary(row: row(name, state: state, bootMode: bootMode, cpus: cpus, memoryMB: memoryMB, timezone: timezone, clipboardSync: clipboardSync, outbox: outbox, printing: printing, linuxTools: linuxTools, tools: tools))!
     }
 
     /// What `host-info` answers on a Mac with 8 CPUs and 16 GiB.

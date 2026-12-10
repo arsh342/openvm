@@ -5,6 +5,8 @@
 #   usage: mk-payload.sh <out-dir>
 #
 #   <out-dir>/linux/tools.iso              the Linux guest-tools ISO (agent + installer), needs zig
+#   <out-dir>/linux/tools/                 the same files unpacked, for the host-staged
+#                                          tools install/update over the file service
 #
 #   <out-dir>/windows/mk-windows-media.sh  builds Windows install media from the user's ISO
 #   <out-dir>/windows/wim-job.sh           the wimlib steps of that, run on the Mac
@@ -33,6 +35,20 @@ trap 'rm -rf "$stage"' EXIT
 if command -v zig >/dev/null 2>&1; then
     OPENVM_AGENT_CFLAGS=-s sh tools/build/build-linux-agent.sh "$stage/linux-agent" >/dev/null
     sh tools/build/mk-linux-tools-iso.sh "$OUT/linux/tools.iso" "$stage/linux-agent/openvm-tools" >/dev/null
+    # The same payload unpacked, one flat directory: the host stages these files
+    # into a running guest (file service) for its install/update-tools action.
+    # Keep the list in step with the installer's own file list.
+    mkdir -p "$OUT/linux/tools"
+    cp "$stage/linux-agent/openvm-tools" "$stage/linux-agent/openvm-send" "$OUT/linux/tools/"
+    cp tools/guest/openvm-clipboard-backend.sh \
+       tools/guest/openvm-clipboard-session.sh \
+       tools/guest/openvm-display-backend.sh \
+       tools/guest/openvm-print-backend \
+       tools/guest/openvm-pdf.ppd \
+       "$OUT/linux/tools/"
+    cp tools/guest/linux-tools/install.sh \
+       tools/guest/linux-tools/openvm-tools.service \
+       "$OUT/linux/tools/"
 else
     echo "mk-payload: no zig here, so the Linux guest tools ISO (tools.iso) is left out" >&2
 fi

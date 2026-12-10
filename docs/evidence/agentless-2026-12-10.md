@@ -16,8 +16,15 @@ from `openvmctl` (which now exposes `--linux-tools on|off` on `create` and
   only the Ubuntu VM.
 
 Not covered here (needs a person at the Mac): the Spice clipboard/console in a
-window, and a real host sleep/wake cycle. The framework suspend/resume path
-above is the same one host sleep uses.
+window. The framework suspend/resume path above is the same one host sleep
+uses.
+
+**Host sleep cycle (owner, later the same evening):** done with the Fedora VM
+running. Host-side afterwards: the VM had started at 23:38 IST and its serial
+console shows a clean Fedora boot to the login prompt that night; the VM
+stopped cleanly afterwards and the record shows no errors. Guest clock
+correctness across the wake was not separately instrumented; the agent's
+timesync-on-resume path is the same one exercised by pause/resume above.
 
 Fedora acceptance is staged: ISO already in the cache
 (`fedora-workstation-…aarch64.iso`, `linux-iso check` → usable), and a stopped

@@ -147,6 +147,59 @@ final class VMListModel: ObservableObject {
     /// Takes the installer ISO out of a stopped VM, so it starts from its disk.
     func ejectInstaller(_ vm: VmSummary) async { await act("eject-installer", vm) }
 
+    /// Gets the Linux guest tools into this VM from the Mac, as far as each state
+    /// allows: turns the tools ISO on if it is off; when the guest agent is
+    /// already answering, runs the install/update from here (no sudo commands in
+    /// the guest); when it is not, there is nothing on the channel to ask yet, so
+    /// it opens the VM window and says the one in-guest step a first install
+    /// still needs (double-click the disc's installer, which asks the guest
+    /// password once). Guidance rides in `lastError`, the library's message line.
+    func installLinuxTools(_ vm: VmSummary, openWindow: (VmSummary) -> Void) async {
+        guard vm.bootMode == .linuxISO else { return }
+        if !vm.linuxTools {
+            do {
+                _ = try await transport.send("set", [("id", .text(vm.uuid)), ("linux-tools", .bool(true))])
+                lastError = nil
+            } catch {
+                lastError = "\(error)"
+                return
+            }
+            await refresh()
+            if vm.state == .running {
+                openWindow(vm)
+                lastError =
+                    "Tools enabled. Restart the VM so the tools ISO attaches, then double-click "
+                    + "“Install openVM Tools” on the disc (asks the guest password once), then log out and back in."
+            } else {
+                lastError =
+                    "Tools enabled: the tools ISO attaches at the next start. Start the VM, then double-click "
+                    + "“Install openVM Tools” on the OPENVMLINUXTOOLS disc (asks the guest password once), "
+                    + "then log out and back in."
+            }
+            return
+        }
+        if vm.state == .running && vm.tools {
+            do {
+                _ = try await transport.send("tools-install", [("id", .text(vm.uuid))])
+                lastError = nil
+            } catch {
+                lastError = "\(error)"
+            }
+            await refresh()
+            return
+        }
+        if vm.state == .running {
+            openWindow(vm)
+            lastError =
+                "Double-click “Install openVM Tools” on the OPENVMLINUXTOOLS disc in the guest "
+                + "(asks the guest password once), then log out and back in."
+            return
+        }
+        lastError =
+            "Start the VM, then double-click “Install openVM Tools” on the OPENVMLINUXTOOLS disc "
+            + "(asks the guest password once), then log out and back in."
+    }
+
     /// Shuts the guest down and starts it again. A stop the host refused leaves the VM as it was.
     func restart(_ vm: VmSummary) async {
         await act("stop", vm)

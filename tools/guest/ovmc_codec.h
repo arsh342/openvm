@@ -106,6 +106,8 @@ static const char *ovmc_strstr(const char *hay, const char *needle) {
 #define T_AUDIO_REPLY 23
 #define T_DISPLAY_REQUEST 24
 #define T_DISPLAY_REPLY 25
+#define T_TOOLS_REQUEST 26
+#define T_TOOLS_REPLY 27
 
 /* Error numbers carried in `error.errno`. */
 #define OVMC_ERR_UNKNOWN_TYPE 1

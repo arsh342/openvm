@@ -237,6 +237,8 @@ nonisolated enum GuestChannel {
     private static let audioKind = Exchange(request: .audioRequest, reply: .audioReply, id: 22, name: "audio")
     private static let displayKind = Exchange(
         request: .displayRequest, reply: .displayReply, id: 24, name: "display")
+    private static let toolsKind = Exchange(
+        request: .toolsRequest, reply: .toolsReply, id: 26, name: "tools install")
 
     /// One echo round trip: the proof the agent is alive.
     static func ping(_ g: LiveGuest, timeoutSeconds: Int = 5) throws {
@@ -342,5 +344,14 @@ nonisolated enum GuestChannel {
     /// A display mode change, or a capture.
     static func display(_ g: LiveGuest, body: CBOR, timeoutSeconds: Int = 5) throws -> CBOR {
         try pooledExchange(g, kind: displayKind, body: body, timeoutSeconds: Double(timeoutSeconds))
+    }
+
+    /// Asks the guest agent to run the staged tools installer (the payload the
+    /// daemon op just staged into the file service's directory). The installer
+    /// can take minutes (package installs); a working agent restarts itself
+    /// right after replying, so callers re-ping to confirm it is back.
+    static func toolsInstall(_ g: LiveGuest) throws {
+        _ = try pooledExchange(
+            g, kind: toolsKind, body: .map([("op", .text("install"))]), timeoutSeconds: 600)
     }
 }

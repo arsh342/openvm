@@ -172,3 +172,55 @@ struct VMFindTests {
         #expect(await model.find("gone") == nil)
     }
 }
+
+/// The Mac-side Install/Update Tools action: enables the tools ISO where it is
+/// off, installs from here when the agent answers, and otherwise says the one
+/// in-guest step a first install still needs.
+@MainActor
+struct VMInstallToolsTests {
+    @Test func enablingTheIsoIsAllAStoppedVmWithoutToolsNeeds() async {
+        let host = FakeTransport()
+        let model = VMListModel(transport: host)
+        var opened = false
+        let vm = FakeTransport.summary(state: "stopped", bootMode: "linux-iso", linuxTools: false)
+        await model.installLinuxTools(vm) { _ in opened = true }
+        #expect(host.arg("set", "linux-tools") == .bool(true))
+        #expect(!host.calls.contains("tools-install"))
+        #expect(!opened)
+        #expect(model.lastError?.contains("Tools enabled") == true)
+    }
+
+    @Test func aRunningGuestWithToolsIsInstalledFromTheMac() async {
+        let host = FakeTransport()
+        let model = VMListModel(transport: host)
+        let vm = FakeTransport.summary(
+            state: "running", bootMode: "linux-iso", linuxTools: true, tools: true)
+        await model.installLinuxTools(vm) { _ in }
+        #expect(host.calls.contains("tools-install"))
+        #expect(host.arg("tools-install", "id") == .text("uuid-w"))
+        #expect(model.lastError == nil)
+    }
+
+    @Test func aRunningGuestWithoutToolsIsGuidedToTheDiscLauncher() async {
+        let host = FakeTransport()
+        let model = VMListModel(transport: host)
+        var opened: [String] = []
+        let vm = FakeTransport.summary(
+            state: "running", bootMode: "linux-iso", linuxTools: true, tools: false)
+        await model.installLinuxTools(vm) { opened.append($0.name) }
+        #expect(!host.calls.contains("tools-install"))  // nothing to ask yet: no agent
+        #expect(opened == ["w"])  // the window comes forward for the one double-click
+        #expect(model.lastError?.contains("Double-click") == true)
+    }
+
+    @Test func enablingWhileRunningAsksForARestart() async {
+        let host = FakeTransport()
+        let model = VMListModel(transport: host)
+        var opened = false
+        let vm = FakeTransport.summary(state: "running", bootMode: "linux-iso", linuxTools: false)
+        await model.installLinuxTools(vm) { _ in opened = true }
+        #expect(host.arg("set", "linux-tools") == .bool(true))
+        #expect(opened)
+        #expect(model.lastError?.contains("Restart the VM") == true)
+    }
+}

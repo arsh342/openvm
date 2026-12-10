@@ -34,6 +34,75 @@ nonisolated func clipboardOp(_ r: VmRequest) throws -> Envelope {
     return r.ok([("text", .text(value)), ("message", .text("clipboard operation complete"))])
 }
 
+/// Stages the tools payload into the guest and asks its agent to install from
+/// the staging directory — the Mac-side Install/Update Tools action. Only an
+/// already-installed agent can answer, so this updates/repairs tools; a first
+/// install still happens from the tools ISO inside the guest (the app says so).
+nonisolated func toolsInstallOp(_ r: VmRequest) throws -> Envelope {
+    let record = try r.record()
+    guard record.bootMode == .linuxISO else { return r.fail("tools install is for Linux guests") }
+    guard record.state == .running else { return r.fail("start \(record.name) first") }
+    guard let dir = GuestPayload.linuxToolsFiles else {
+        return r.fail("the tools payload is missing from this build (rebuild with make payload)")
+    }
+    let g = try r.liveGuest(record)
+    for name in GuestPayload.linuxToolsStageFiles {
+        let url = dir.appendingPathComponent(name)
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            return r.fail("could not read the tools payload file \(name)")
+        }
+        try stageToolsFile(g, name: name, data: data)
+    }
+    try GuestChannel.toolsInstall(g)
+    // A working installer replaced the agent binary and the agent restarts
+    // itself right after replying: wait for the new process to answer.
+    var back = false
+    for _ in 0..<15 where !back {
+        do {
+            try GuestChannel.ping(g)
+            back = true
+        } catch {
+            Thread.sleep(forTimeInterval: 2)
+        }
+    }
+    guard back else {
+        return r.fail("tools installed, but the guest agent did not come back; restart the VM")
+    }
+    note("openvmd: \(record.name): Linux tools installed from the host")
+    return r.ok([("message", .text("tools installed"))])
+}
+
+/// Writes one staged tools file into the guest's file-service directory,
+/// chunk by chunk, verifying the guest's offsets as the CLI push does.
+private nonisolated func stageToolsFile(_ g: LiveGuest, name: String, data: Data) throws {
+    let transferID = UUID().uuidString.lowercased()
+    var offset = 0
+    while true {
+        let chunk = data.subdata(in: offset..<min(offset + 65_536, data.count))
+        let eof = offset + chunk.count == data.count
+        let reply = try GuestChannel.fileChunk(
+            g,
+            body: .map([
+                ("op", .text("write")), ("name", .text(name)),
+                ("transferId", .text(transferID)), ("offset", .uint(UInt64(offset))),
+                ("data", .bytes(chunk)), ("eof", .bool(eof)),
+            ]))
+        guard case .map(let fields) = reply,
+            case .uint(let next)? = DaemonClient.field(fields, "offset"),
+            next == UInt64(offset + chunk.count),
+            case .bool(let confirmedEOF)? = DaemonClient.field(fields, "eof"),
+            confirmedEOF == eof
+        else {
+            throw GuestBootError.failure("guest acknowledged an unexpected tools staging offset")
+        }
+        offset += chunk.count
+        if eof { break }
+    }
+}
+
 nonisolated func fileOp(_ r: VmRequest) throws -> Envelope {
     guard case .text(let id)? = r.arg("id") else { return r.fail("missing id") }
     let expectedOp = String(r.op.dropFirst("file-".count))

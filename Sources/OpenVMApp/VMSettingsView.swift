@@ -89,6 +89,13 @@ struct VMSettingsView: View {
             Toggle("Attach the tools ISO at startup", isOn: $model.linuxTools)
                 .disabled(model.vm.state != .stopped)
             Text(linuxToolsNote).font(.callout).foregroundStyle(.secondary)
+            Button(model.vm.tools ? "Reinstall / Update Tools in Guest…" : "Install Tools in Guest…") {
+                Task { await model.installToolsNow() }
+            }
+            .disabled(model.working)
+            if let toolsNote = model.toolsNote {
+                Text(toolsNote).font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -98,9 +105,10 @@ struct VMSettingsView: View {
                 + "drag-and-drop, printing and clock sync are live. Turning this off stops attaching "
                 + "the ISO at the next start; the installed tools stay in the guest."
         }
-        return "Attaches openVM's tools ISO when the VM starts. Run install.sh from it inside the guest "
-            + "(sudo, once), then log out and back in: clipboard, files, shared folders, drag-and-drop, "
-            + "printing and clock sync come alive. Applied the next time the VM starts; stop the VM to change it."
+        return "Attaches openVM's tools ISO when the VM starts. The button below turns it on and, "
+            + "once the guest agent answers, installs and updates the tools from here — no sudo commands "
+            + "in the guest. A first install still needs one double-click on the disc inside the guest "
+            + "(it asks the guest password once). Applied the next time the VM starts; stop the VM to change it."
     }
 
     private var clipboardSection: some View {

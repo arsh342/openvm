@@ -92,13 +92,22 @@ if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload
     systemctl enable openvm-tools.service
     # Restart, not just start: an upgrade replaces the binary under a running service.
-    systemctl restart openvm-tools.service
+    # The agent's own tools-install op sets OPENVM_NO_RESTART: it has just answered
+    # the host and restarts the service itself right after, restarting here would
+    # kill it mid-install.
+    if [ "${OPENVM_NO_RESTART:-}" = 1 ]; then
+        echo "openvm-tools: installed (the agent restarts itself now)"
+    else
+        systemctl restart openvm-tools.service
+        echo "openvm-tools: installed"
+        echo "Restart the VM (or suspend/resume it) so openVM notices the tools, and log out"
+        echo "and back in once so the clipboard hook starts in your desktop session."
+    fi
 else
     echo "install.sh: warning: systemctl not found; start $dest/openvm-tools manually" >&2
+    echo "openvm-tools: installed"
+    echo "Restart the VM (or suspend/resume it) so openVM notices the tools, and log out"
+    echo "and back in once so the clipboard hook starts in your desktop session."
 fi
-
-echo "openvm-tools: installed"
-echo "Restart the VM (or suspend/resume it) so openVM notices the tools, and log out"
-echo "and back in once so the clipboard hook starts in your desktop session."
 echo "Then clipboard, files, shared folders, drag-and-drop, printing and clock sync"
 echo "with the Mac host work from openVM's VM settings. Remove with uninstall.sh."

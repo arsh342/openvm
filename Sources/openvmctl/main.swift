@@ -275,6 +275,14 @@ case "drag":
         print(usage)
         exit(2)
     }
+case "tools":
+    // Stages the tools payload into the guest and has its agent install it (needs the tools already present once).
+    guard argv.count == 3, argv[1] == "install" else {
+        print(usage)
+        exit(2)
+    }
+    requestOp = "tools-install"
+    args.append(("id", .text(argv[2])))
 case "printer":
     if argv.count == 3, argv[1] == "list" {
         requestOp = "printer"

@@ -34,6 +34,7 @@ let usage = """
       openvmctl drag enter|leave <name|uuid>
       openvmctl drag drop <name|uuid> <host-path>...
       openvmctl drag send <name|uuid> <guest-path>
+      openvmctl tools install <name|uuid>            (stage + install/update the guest tools; Linux, tools already present once)
       openvmctl printer list <name|uuid>
       openvmctl printer test <name|uuid> --name <printer>
       openvmctl audio status|test <name|uuid>
