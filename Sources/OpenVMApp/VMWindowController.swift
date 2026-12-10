@@ -159,12 +159,18 @@ final class VMWindowController: NSWindowController, NSWindowDelegate {
     /// slowly enough that this costs nothing a person would notice).
     private func startThumbnailTimer() {
         thumbnailTimer?.invalidate()
-        thumbnailTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.window?.isVisible == true, self.state == .running else { return }
+                // Occluded windows are skipped too: the picture cannot change on a
+                // screen nobody can see, and the next tick is only 30 s away.
+                guard let self, self.window?.isVisible == true,
+                    self.window?.occlusionState.contains(.visible) == true, self.state == .running
+                else { return }
                 self.captureThumbnail()
             }
         }
+        timer.tolerance = 5  // a 30 s preview need not fire on the second; let the run loop coalesce it
+        thumbnailTimer = timer
     }
 
     // MARK: commands, from the toolbar and the menu bar

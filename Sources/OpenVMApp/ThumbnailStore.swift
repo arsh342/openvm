@@ -17,6 +17,10 @@ final class ThumbnailStore: ObservableObject {
     @Published private(set) var revision = 0
     private let directory: URL
     private var cache: [String: NSImage] = [:]
+    /// Hash of the last-saved scaled pixels per VM. A capture every 30 s mostly finds
+    /// the same screen; hashing the small scaled bitmap lets `save` skip the PNG
+    /// encode, the file write and the revision bump (which redraws every card).
+    private var lastHash: [String: UInt64] = [:]
 
     init(directory: URL) { self.directory = directory }
 
@@ -28,16 +32,20 @@ final class ThumbnailStore: ObservableObject {
         return image
     }
 
-    /// Scales and stores a capture. False when it was blank, or could not be written.
+    /// Scales and stores a capture. False when it was blank, identical to the last
+    /// saved picture, or could not be written.
     @discardableResult
     func save(_ capture: NSBitmapImageRep, for uuid: String) -> Bool {
-        guard let url = url(for: uuid), !Self.isBlank(capture), let small = Self.scaled(capture),
-            let data = small.representation(using: .png, properties: [:])
+        guard let url = url(for: uuid), !Self.isBlank(capture), let small = Self.scaled(capture)
         else { return false }
+        let hash = Self.hash(small)
+        if hash != nil, hash == lastHash[uuid] { return false }  // same screen as last time: nothing to do
+        guard let data = small.representation(using: .png, properties: [:]) else { return false }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: url, options: .atomic)
         } catch { return false }
+        lastHash[uuid] = hash
         cache[uuid] = nil
         revision += 1
         return true
@@ -47,7 +55,27 @@ final class ThumbnailStore: ObservableObject {
         guard let url = url(for: uuid) else { return }
         try? FileManager.default.removeItem(at: url)
         cache[uuid] = nil
+        lastHash[uuid] = nil
         revision += 1
+    }
+
+    /// FNV-1a over the scaled pixels and dimensions. Nil when the rep carries no
+    /// readable bitmap, in which case the caller simply saves as before.
+    private static func hash(_ rep: NSBitmapImageRep) -> UInt64? {
+        guard let bits = rep.bitmapData, rep.bytesPerRow > 0 else { return nil }
+        var h: UInt64 = 1469598103934665603
+        let row = rep.bytesPerRow
+        for y in 0..<rep.pixelsHigh {
+            var p = bits.advanced(by: y * row)
+            for _ in 0..<(rep.pixelsWide * rep.samplesPerPixel) {
+                h ^= UInt64(p.pointee)
+                h &*= 1099511628211
+                p += 1
+            }
+        }
+        h ^= UInt64(truncatingIfNeeded: rep.pixelsWide) &* 0x100000001b3
+        h ^= UInt64(truncatingIfNeeded: rep.pixelsHigh)
+        return h
     }
 
     /// A VM's id is a UUID; anything that could name another place is refused.

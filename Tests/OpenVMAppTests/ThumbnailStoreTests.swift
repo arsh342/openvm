@@ -35,6 +35,21 @@ struct ThumbnailStoreTests {
         #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("u.png").path))
     }
 
+    /// The 30 s capture mostly finds the same screen: re-saving it must not rewrite
+    /// the file or bump the revision (which redraws every library card).
+    @Test func anUnchangedScreenIsNotSavedAgain() {
+        let dir = folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ThumbnailStore(directory: dir)
+        let shot = image(width: 100, height: 60, color: .systemBlue)
+        #expect(store.save(shot, for: "u"))
+        let revision = store.revision
+        #expect(!store.save(image(width: 100, height: 60, color: .systemBlue), for: "u"))
+        #expect(store.revision == revision)
+        #expect(store.save(image(width: 100, height: 60, color: .systemRed), for: "u"))
+        #expect(store.revision == revision + 1)
+    }
+
     @Test func aBlankScreenIsNotSaved() {
         let dir = folder()
         defer { try? FileManager.default.removeItem(at: dir) }
