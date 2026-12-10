@@ -140,22 +140,65 @@ cp "$isomount/sources/install.wim" "$datavol/sources/install.wim"
 # install.cmd finds this volume by the tag, and writes its result and log here.
 echo "openvm-install-media" > "$datavol/openvm/media.tag"
 
-# --- virtio-win and WinFsp (cached; first download pinned by SHA-256) --------
-# The wimlib steps run in a job script, on the Mac if it has wimlib-imagex (OPENVM_WIMLIB names it)
-# or in a helper VM (OPENVM_WIM_EXEC is a program that runs `--wim-job <job-dir> <iso-root>`).
-# The helper is chosen only when asked for: the caller picks the faster Mac copy when there is one.
-if [ -z "${OPENVM_WIM_EXEC:-}" ]; then
-    if [ -n "${OPENVM_WIMLIB:-}" ] && [ -x "$OPENVM_WIMLIB" ]; then
-        WIM_PATH="$(dirname "$OPENVM_WIMLIB"):$PATH"
-    elif command -v wimlib-imagex >/dev/null 2>&1; then
-        WIM_PATH="$PATH"
-    else
-        echo "mk-windows-media: needs wimlib-imagex on this Mac (brew install wimlib), or a helper VM (OPENVM_WIM_EXEC)" >&2
-        exit 1
-    fi
-fi
-# The downloads are about 900 MB, so the cache stays put whatever throwaway home a test runs in.
+# --- wimlib: the Mac's own copy, a pinned runtime download, or the helper VM --
+# wimlib is GPLv3, so openVM ships none of it (see mk-guest-overlay.sh). When the
+# Mac has no wimlib, the pinned Homebrew bottle is downloaded once into the cache
+# (like virtio-win below), hash-checked against the pin, its install names
+# rewritten to @loader_path, and ad-hoc re-signed — the user's own copy, native
+# speed, no VM. The helper VM (OPENVM_WIM_EXEC) stays as the offline fallback.
+# The cache stays put whatever throwaway home a test runs in (downloads are big).
 CACHE="${OPENVM_CACHE:-$HOME/.openvm/cache}"
+WIMLIB_VERSION="1.14.5_1"
+WIMLIB_BOTTLE_SHA256="82219b7fee13ddda4b299b30d64b3db2e9d0a67f9aec84c6ba6364b7f8cb9f33"
+WIMLIB_BLOB_URL="https://ghcr.io/v2/homebrew/core/wimlib/blobs/sha256:$WIMLIB_BOTTLE_SHA256"
+WIMLIB_DIR="$CACHE/wimlib/$WIMLIB_VERSION"
+fetch_downloaded_wimlib() {
+    bin="$WIMLIB_DIR/bin/wimlib-imagex"
+    if [ -x "$bin" ] && "$bin" --version >/dev/null 2>&1; then
+        printf '%s\n' "$WIMLIB_DIR/bin"
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || return 1
+    token=$(curl -sf "https://ghcr.io/token?scope=repository:homebrew/core/wimlib:pull&service=ghcr.io" \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+    [ -n "$token" ] || return 1
+    mkdir -p "$CACHE/wimlib"
+    tarball="$CACHE/wimlib/wimlib-$WIMLIB_VERSION.arm64_sonoma.bottle.tar.gz"
+    if [ ! -s "$tarball" ]; then
+        echo "mk-windows-media: downloading wimlib $WIMLIB_VERSION (pinned, first use only)" >&2
+        curl -sfL --retry 2 -H "Authorization: Bearer $token" -o "$tarball.tmp" "$WIMLIB_BLOB_URL" || return 1
+        mv "$tarball.tmp" "$tarball"
+    fi
+    sum=$(shasum -a 256 "$tarball" | awk '{print $1}')
+    if [ "$sum" != "$WIMLIB_BOTTLE_SHA256" ]; then
+        echo "mk-windows-media: downloaded wimlib does not match its pinned SHA-256" >&2
+        return 1
+    fi
+    rm -rf "$WIMLIB_DIR"
+    mkdir -p "$WIMLIB_DIR"
+    tar xzf "$tarball" -C "$WIMLIB_DIR" --strip-components=2 \
+        "wimlib/$WIMLIB_VERSION/bin" "wimlib/$WIMLIB_VERSION/lib" \
+        "wimlib/$WIMLIB_VERSION/COPYING.GPLv3" || return 1
+    install_name_tool -change "@@HOMEBREW_CELLAR@@/wimlib/$WIMLIB_VERSION/lib/libwim.15.dylib" \
+        @loader_path/../lib/libwim.15.dylib "$bin" 2>/dev/null || return 1
+    install_name_tool -id @loader_path/libwim.15.dylib "$WIMLIB_DIR/lib/libwim.15.dylib" 2>/dev/null || return 1
+    xattr -dr com.apple.quarantine "$WIMLIB_DIR" 2>/dev/null || true
+    codesign --force --sign - "$WIMLIB_DIR/lib/libwim.15.dylib" "$bin" >/dev/null 2>&1 || return 1
+    "$bin" --version >/dev/null 2>&1 || return 1
+    printf '%s\n' "$WIMLIB_DIR/bin"
+}
+if [ -n "${OPENVM_WIMLIB:-}" ] && [ -x "$OPENVM_WIMLIB" ]; then
+    WIM_PATH="$(dirname "$OPENVM_WIMLIB"):$PATH"
+elif command -v wimlib-imagex >/dev/null 2>&1; then
+    WIM_PATH="$PATH"
+elif downloaded_wimlib=$(fetch_downloaded_wimlib); then
+    echo "mk-windows-media: using downloaded wimlib $WIMLIB_VERSION (cached in $WIMLIB_DIR)"
+    WIM_PATH="$downloaded_wimlib:$PATH"
+    OPENVM_WIM_EXEC=""
+elif [ -z "${OPENVM_WIM_EXEC:-}" ]; then
+    echo "mk-windows-media: needs wimlib-imagex on this Mac (brew install wimlib), a download of wimlib $WIMLIB_VERSION, or a helper VM (OPENVM_WIM_EXEC)" >&2
+    exit 1
+fi
 VIRTIO_ISO="${OPENVM_VIRTIO_ISO:-$CACHE/virtio-win/virtio-win.iso}"
 VIRTIO_URL="https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso"
 WINFSP_VERSION="2.1.25156"

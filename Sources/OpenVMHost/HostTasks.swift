@@ -49,9 +49,9 @@ nonisolated enum TaskError: Error, CustomStringConvertible {
         case .noWindowsSupport:
             return "this build cannot build Windows media: its payload has no Windows part (building that needs zig, clang and lld; see tools/build/mk-payload.sh)"
         case .needsWimlib:
-            return "building Windows media needs wimlib on this Mac (brew install wimlib), or the helper VM's files, which let openVM do without it (task fetch-linux)"
+            return "building Windows media needs wimlib: openVM downloads a pinned copy on first use, or use the helper VM (task fetch-linux), or brew install wimlib"
         case .needsLinuxFiles:
-            return "this Mac has no wimlib, so openVM uses a helper VM, which needs its files fetched first (task fetch-linux)"
+            return "the helper VM's files are missing (task fetch-linux), and the pinned wimlib download is unavailable"
         }
     }
 }
@@ -142,8 +142,10 @@ nonisolated final class HostTasks: @unchecked Sendable {
             if let wimlib = inputs.wimlib {
                 environment["OPENVM_WIMLIB"] = wimlib  // the Mac's own copy is faster, so it is preferred
             } else if let helper = inputs.helper {
-                guard inputs.helperReady else { return .failure(.needsLinuxFiles) }
-                environment["OPENVM_WIM_EXEC"] = helper
+                // The media script downloads a pinned wimlib itself when it can (native,
+                // no VM); the helper is only its fallback, so missing helper files must
+                // not block the attempt — the script fails plainly if neither works.
+                if inputs.helperReady { environment["OPENVM_WIM_EXEC"] = helper }
             } else {
                 return .failure(.needsWimlib)
             }

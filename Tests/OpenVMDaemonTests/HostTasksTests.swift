@@ -328,15 +328,18 @@ extension HostTasksTests {
         #expect(none.description.contains("wimlib"))
     }
 
-    /// The helper VM boots from its fetched files and the overlay, so it needs both.
-    @Test func theHelperNeedsItsFiles() throws {
+    /// Without the Mac's wimlib and without the helper's files, the media script downloads
+    /// a pinned wimlib itself — so the plan runs with neither env set (the helper, when
+    /// ready, is only the script's fallback and is passed along for that).
+    @Test func withoutHelperFilesTheDownloadPathStillRuns() throws {
         let f = try fixture()
         defer { f.cleanup() }
-        guard case .failure(let error) = mediaPlan(f, wimlib: nil, helper: "/x/openvm", helperReady: false) else {
-            Issue.record("expected a refusal")
+        guard case .success(let plan) = mediaPlan(f, wimlib: nil, helper: "/x/openvm", helperReady: false) else {
+            Issue.record("expected the download path to be planned")
             return
         }
-        #expect(error.description.contains("fetch-linux"))
+        #expect(plan.environment["OPENVM_WIM_EXEC"] == nil)
+        #expect(plan.environment["OPENVM_WIMLIB"] == nil)
     }
 
     @Test func aBadIsoIsRefused() throws {
