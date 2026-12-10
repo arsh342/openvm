@@ -114,6 +114,7 @@ nonisolated func startVm(_ r: VmRequest) throws -> Envelope {
                 installMediaPath: record.installMediaPath,
                 machineIdentifier: machineIdentifier, sharesClipboard: record.syncsClipboard,
                 microphone: devices.microphone,
+                toolsISO: record.mode == .linuxISO && record.installsTools ? GuestPayload.linuxToolsISO : nil,
                 publish: { guest in
                     if let guest { liveVMs.add(record.uuid, guest) } else { _ = liveVMs.take(record.uuid) }
                 })
@@ -137,6 +138,7 @@ nonisolated func startVm(_ r: VmRequest) throws -> Envelope {
         return r.fail("\(record.name) stopped right after it started")
     }
     remountShares(record)
+    probeLinuxTools(record: record)
     return r.ok([("message", .text("started \(record.name) (guest booted)"))])
 }
 
@@ -270,5 +272,29 @@ nonisolated func resumeVm(_ r: VmRequest) throws -> Envelope {
     _ = try registry.resume(record.uuid)
     remountShares(record)
     reapplyDisplay(record)
+    probeLinuxTools(record: record)
     return r.ok([("message", .text("resumed \(record.name)"))])
+}
+
+/// If a linux-iso guest wants the tools ISO and its agent has not answered yet, probe vsock 52
+/// until it does (the person installs from the ISO after login; the agent may also just be slow
+/// to start). One-shot per boot identity — no periodic polling afterwards. Best-effort: a guest
+/// that never answers stays agentless (Spice-era behaviour) and nothing is retried loudly.
+nonisolated func probeLinuxTools(record: VmRecord) {
+    guard record.mode == .linuxISO, record.installsTools,
+        let guest = liveVMs.peek(record.uuid), !guest.hasAgent
+    else { return }
+    let boot = guest.boot
+    Task.detached {
+        for _ in 0..<60 {
+            guard let live = liveVMs.peek(record.uuid), live.boot == boot else { return }
+            do {
+                try GuestChannel.ping(live, timeoutSeconds: 2)
+                liveVMs.markAgentPresent(record.uuid)
+                return
+            } catch {
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
 }

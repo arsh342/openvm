@@ -45,6 +45,7 @@ public nonisolated struct VmRecord: Codable, Sendable, Equatable {
     public var clipboardSync: Bool? = nil  // share the clipboard when the VM's window is active; nil = on
     public var outbox: Bool? = nil  // take files the guest sends to the Mac; nil = on
     public var printing: Bool? = nil  // collect the guest's print jobs and publish the Mac's printers to it; nil = on
+    public var linuxTools: Bool? = nil  // attach the tools ISO to a linux-iso VM (installed by the person, in the guest); nil = off
     public var lastStartedAt: String? = nil  // ISO8601; when the VM was last started; nil = never, or before this field
     public var systemName: String? = nil  // what it runs, for the library ("Ubuntu 26.04"); nil = say it from bootMode
     public var createdAt: String  // ISO8601; the registry stays human-readable
@@ -53,6 +54,10 @@ public nonisolated struct VmRecord: Codable, Sendable, Equatable {
     /// has none, and that means on, except for a guest installed from its own ISO: its clipboard goes
     /// through the framework's Spice agent, which shares passwords too, so it waits to be asked.
     public var syncsClipboard: Bool { clipboardSync ?? (bootMode != .linuxISO) }
+
+    /// Whether the tools ISO is attached at boot. Records from before the setting existed have
+    /// none, and mean off; `create` sets it for new linux-iso VMs, so they offer the tools.
+    public var installsTools: Bool { linuxTools ?? false }
 
     /// The mode this VM boots in. A record written before the field existed has none, and those were
     /// all Alpine guests.
@@ -148,12 +153,13 @@ public nonisolated struct VmRegistry: Sendable {
 
     // MARK: transitions
 
-    /// start: only `stopped` may become `running`.
+    /// start: only `stopped` may become `running`. State and last-started land in one
+    /// write (last-started is kept through a stop, for the library).
     public func start(_ id: String) throws -> VmRecord {
-        _ = try transition(id, from: [.stopped], to: .running)
-        // When it was last used, for the library. Kept through a stop.
-        return try mutate { vms in
+        try mutate { vms in
             guard let idx = Self.index(of: id, in: vms) else { throw VmRegistryError.notFound }
+            guard vms[idx].state == .stopped else { throw VmRegistryError.badTransition }
+            vms[idx].state = .running
             vms[idx].lastStartedAt = Self.iso8601.string(from: Date())
             return vms[idx]
         }
@@ -208,13 +214,14 @@ public nonisolated struct VmRegistry: Sendable {
         _ id: String, cpus: Int? = nil, memoryMB: Int? = nil,
         timezone: String? = nil, bootMode: BootMode? = nil,
         variableStorePath: String? = nil, clipboardSync: Bool? = nil, outbox: Bool? = nil,
-        printing: Bool? = nil
+        printing: Bool? = nil, linuxTools: Bool? = nil
     ) throws -> VmRecord {
         try mutate { vms in
             guard let idx = Self.index(of: id, in: vms) else { throw VmRegistryError.notFound }
             // CPUs, memory and the boot setup are read when the VM boots. The time zone and the
             // clipboard policy are not, so they may change while it runs.
             let needsStopped = cpus != nil || memoryMB != nil || bootMode != nil || variableStorePath != nil
+                || linuxTools != nil
             if needsStopped, vms[idx].state != .stopped { throw VmRegistryError.badTransition }
             if let cpus { vms[idx].cpus = cpus }
             if let memoryMB { vms[idx].memoryMB = memoryMB }
@@ -224,6 +231,7 @@ public nonisolated struct VmRegistry: Sendable {
             if let clipboardSync { vms[idx].clipboardSync = clipboardSync }
             if let outbox { vms[idx].outbox = outbox }
             if let printing { vms[idx].printing = printing }
+            if let linuxTools { vms[idx].linuxTools = linuxTools }
             return vms[idx]
         }
     }
@@ -239,7 +247,8 @@ public nonisolated struct VmRegistry: Sendable {
     public func create(
         name: String, cpus: Int = 4, memoryMB: Int = 4096,
         diskPath: String? = nil, bootMode: BootMode,
-        variableStorePath: String? = nil, installMediaPath: String? = nil, systemName: String? = nil
+        variableStorePath: String? = nil, installMediaPath: String? = nil, systemName: String? = nil,
+        linuxTools: Bool? = nil
     ) throws -> VmRecord {
         guard Self.validName(name) else { throw VmRegistryError.nameInvalid }
         return try mutate { vms in
@@ -250,7 +259,8 @@ public nonisolated struct VmRegistry: Sendable {
                 state: .stopped,
                 cpus: cpus, memoryMB: memoryMB, diskPath: diskPath, timezone: nil, shares: nil,
                 bootMode: bootMode, variableStorePath: variableStorePath,
-                installMediaPath: installMediaPath, machineIdentifier: nil, systemName: systemName,
+                installMediaPath: installMediaPath, machineIdentifier: nil, linuxTools: linuxTools,
+                systemName: systemName,
                 createdAt: Self.iso8601.string(from: Date()))
             vms.append(vm)
             return vm

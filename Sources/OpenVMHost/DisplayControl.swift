@@ -47,11 +47,16 @@ private func reconfigureDisplay(_ vm: VZVirtualMachine, width: UInt64, height: U
 }
 
 /// Blocks on the guest channel, so it must not run on the main actor.
-nonisolated func setGuestDisplay(_ g: LiveGuest, width: UInt64, height: UInt64, scale: UInt64? = nil) throws {
+nonisolated func setGuestDisplay(
+    _ g: LiveGuest, width: UInt64, height: UInt64, scale: UInt64? = nil, frameworkOnly: Bool = false
+) throws {
     let wait = BootWaiter()
     Task { @MainActor in wait.complete(reconfigureDisplay(g.vm, width: width, height: height)) }
     wait.wait()
     if let message = wait.value, !message.isEmpty { throw GuestBootError.failure(message) }
+    // Linux guests keep the framework's own resize (the view reconfigures the guest display
+    // directly); the agent display handler is Windows-only and must not be called there.
+    if frameworkOnly { return }
     var body: [(key: String, value: CBOR)] = [
         ("op", .text("set")), ("width", .uint(width)), ("height", .uint(height)),
     ]
@@ -73,7 +78,9 @@ nonisolated func setGuestDisplay(_ g: LiveGuest, width: UInt64, height: UInt64, 
 nonisolated func reapplyDisplay(_ record: VmRecord) {
     guard let mode = displayModes.get(record.uuid), let g = liveVMs.peek(record.uuid) else { return }
     do {
-        try setGuestDisplay(g, width: mode.width, height: mode.height, scale: mode.scale)
+        try setGuestDisplay(
+            g, width: mode.width, height: mode.height, scale: mode.scale,
+            frameworkOnly: record.mode == .linuxISO)
     } catch {
         note("openvmd: \(record.name): display not re-applied: \(error)")
     }
