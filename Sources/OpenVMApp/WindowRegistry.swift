@@ -33,10 +33,20 @@ final class WindowRegistry {
 
     /// Pushes the host's latest list to the windows that are open, and drops the
     /// controllers of VMs that no longer exist.
+    /// Last summary each controller was updated with; unchanged VMs are not re-updated
+    /// (toolbar validation, cover resets) on every list publish.
+    private var lastSummaries: [String: VmSummary] = [:]
+
     func update(_ vms: [VmSummary]) {
         let known = Set(vms.map(\.uuid))
-        for uuid in controllers.keys where !known.contains(uuid) { controllers[uuid] = nil }
-        for vm in vms { controllers[vm.uuid]?.update(vm) }
+        for uuid in controllers.keys where !known.contains(uuid) {
+            controllers[uuid] = nil
+            lastSummaries[uuid] = nil
+        }
+        for vm in vms where lastSummaries[vm.uuid] != vm {
+            controllers[vm.uuid]?.update(vm)
+            lastSummaries[vm.uuid] = vm
+        }
         SettingsWindows.shared.update(vms)
     }
 }
