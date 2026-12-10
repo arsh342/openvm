@@ -1,0 +1,19 @@
+[Unit]
+Description=openVM guest tools (OVMC agent)
+After=local-fs.target
+Wants=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=-/sbin/modprobe vsock
+ExecStart=/opt/openvm/openvm-tools
+Restart=on-failure
+RestartSec=2
+# The agent runs admin tools (mount, lpadmin) discovered via PATH at startup;
+# give it the standard system PATH explicitly.
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

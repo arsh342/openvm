@@ -13,6 +13,8 @@ trap 'rm -f "$tmp"' EXIT HUP INT TERM
     printf 'DISPLAY=%s\n' "${DISPLAY:-}"
     printf 'XDG_RUNTIME_DIR=%s\n' "$XDG_RUNTIME_DIR"
     printf 'XAUTHORITY=%s\n' "${XAUTHORITY:-}"
+    printf 'XDG_CURRENT_DESKTOP=%s\n' "${XDG_CURRENT_DESKTOP:-}"
+    printf 'XDG_SESSION_TYPE=%s\n' "${XDG_SESSION_TYPE:-}"
 } > "$tmp"
 mv -f "$tmp" "$XDG_RUNTIME_DIR/openvm-clipboard.env"
 trap - EXIT HUP INT TERM

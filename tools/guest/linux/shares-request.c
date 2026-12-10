@@ -1,5 +1,28 @@
 /* Shared folder requests (14/15): mounting and unmounting a share. */
 
+/* True when `path` is already bind-mounted from this share's virtio-fs entry:
+ * the common case on every repeat request, and the reason the mount below can
+ * skip its guest-wide sync + drop_caches entirely. */
+static int already_mounted(const char *name, const char *path) {
+    char want[300];
+    snprintf(want, sizeof want, "%s/%s", OPENVM_FS_ROOT, name);
+    FILE *mounts = fopen("/proc/mounts", "r");
+    if (!mounts)
+        return 0;
+    char line[1024];
+    int found = 0;
+    while (fgets(line, sizeof line, mounts)) {
+        char source[300], mountpoint[300];
+        if (sscanf(line, "%299s %299s", source, mountpoint) == 2 && strcmp(source, want) == 0 &&
+            strcmp(mountpoint, path) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    fclose(mounts);
+    return found;
+}
+
 static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *pairs, size_t count,
                           uint64_t cid) {
     char op[16], name[48], path[256], probe[256];
@@ -31,6 +54,7 @@ static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *p
 
     /* Every interpolated value was validated above: name is [a-z0-9], path is
      * an absolute path of [A-Za-z0-9._-] components, so the quoting holds. */
+    if (!(mounting && already_mounted(name, path))) {
     char cmd[1536];
     if (mounting) {
         snprintf(cmd, sizeof cmd,
@@ -38,8 +62,9 @@ static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *p
                  /* The host may have replaced the device's share set since the
                   * tag was mounted (a share removed and re-added keeps its name).
                   * Cached dentries/inodes for the old entry then hide the new
-                  * contents; dropping them forces fresh lookups over virtio-fs. */
-                 "sync; echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
+                  * contents; dropping them forces fresh lookups over virtio-fs.
+                  * (No bare `sync`: cache dropping does not need a flush.) */
+                 "echo 2 > /proc/sys/vm/drop_caches 2>/dev/null; "
                  "mkdir -p " OPENVM_FS_ROOT " && "
                  "{ grep -q ' " OPENVM_FS_ROOT " ' /proc/mounts || "
                  "mount -t virtiofs " OPENVM_FS_TAG " " OPENVM_FS_ROOT "; } 2>&1 && "
@@ -76,6 +101,7 @@ static void handle_shared(int fd, const uint8_t *body, const struct ovmc_pair *p
         shared_response(fd, cid, NULL, NULL);
         return;
     }
+    }  // end of the not-already-mounted path; past here: mounted (now or already)
     fprintf(stderr, "openvm-tools: shared folder mounted at %s\n", path);
     if (!probe[0]) {
         shared_response(fd, cid, NULL, NULL);
