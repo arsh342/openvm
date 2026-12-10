@@ -1,5 +1,6 @@
-// GuestChannel — the host end of the guest agent's channel. Every exchange is one
-// fresh vsock connection, one request, and one matching reply or a deadline.
+// GuestChannel — the host end of the guest agent's channel. One pooled vsock
+// connection per guest boot (see `pooledExchange`); every exchange is one
+// request and one matching reply or a deadline, serialized per guest.
 import Foundation
 import OpenVMCore
 import Virtualization
@@ -78,9 +79,31 @@ nonisolated enum GuestChannel {
         }
     }
 
-    /// Connects to the guest agent, and closes the connection when `use` returns.
-    private static func withConnection<T>(_ g: LiveGuest, _ use: (Int32) throws -> T) throws -> T {
-        guard g.hasAgent else { throw GuestBootError.failure("this guest has no openVM tools") }
+    /// One persistent vsock connection per guest boot, reused by every exchange: the agent
+    /// serves frames sequentially on one connection, so a file transfer's 16,384 chunks are
+    /// 16,384 frames on one connection, not 16,384 connects. Exchanges to one guest are
+    /// serialized by its lock (the agent is single-threaded anyway); any failure evicts the
+    /// connection and the next exchange reconnects — a dead agent therefore costs one retry.
+    private struct Pooled {
+        let boot: UUID
+        let conn: VZVirtioSocketConnection
+    }
+    private static let poolLock = NSLock()
+    // Both dictionaries are only touched under poolLock (guestLocks values are the
+    // per-guest exchange locks themselves, also vended under poolLock).
+    private nonisolated(unsafe) static var pool: [String: Pooled] = [:]
+    private nonisolated(unsafe) static var guestLocks: [String: NSLock] = [:]
+
+    private static func guestLock(_ uuid: String) -> NSLock {
+        poolLock.lock()
+        defer { poolLock.unlock() }
+        if let lock = guestLocks[uuid] { return lock }
+        let lock = NSLock()
+        guestLocks[uuid] = lock
+        return lock
+    }
+
+    private static func connect(_ g: LiveGuest) throws -> VZVirtioSocketConnection {
         let box = ConnBox()
         Task { @MainActor in
             do {
@@ -100,8 +123,43 @@ nonisolated enum GuestChannel {
                     ? "guest channel connect timed out (is the agent up?)"
                     : result.error)
         }
-        defer { conn.close() }
-        return try use(conn.fileDescriptor)
+        return conn
+    }
+
+    private static func pooledExchange(
+        _ g: LiveGuest, kind: Exchange, body: CBOR, timeoutSeconds: Double, acceptError: Bool = false,
+        requireAgent: Bool = true
+    ) throws -> CBOR {
+        // `ping` passes requireAgent: false — it is the presence test itself, run on guests
+        // whose agentPresent is still false (the linux-iso post-boot probe).
+        guard !requireAgent || g.hasAgent else {
+            throw GuestBootError.failure("this guest has no openVM tools")
+        }
+        let lock = guestLock(g.uuid)
+        lock.lock()
+        defer { lock.unlock() }
+        let conn: VZVirtioSocketConnection
+        poolLock.lock()
+        if let existing = pool[g.uuid], existing.boot == g.boot {
+            conn = existing.conn
+            poolLock.unlock()
+        } else {
+            if let stale = pool.removeValue(forKey: g.uuid) { stale.conn.close() }
+            poolLock.unlock()
+            let fresh = try connect(g)
+            poolLock.lock()
+            pool[g.uuid] = Pooled(boot: g.boot, conn: fresh)
+            poolLock.unlock()
+            conn = fresh
+        }
+        do {
+            return try exchange(kind, body: body, fd: conn.fileDescriptor, timeoutSeconds: timeoutSeconds, acceptError: acceptError)
+        } catch {
+            poolLock.lock()
+            if pool[g.uuid]?.boot == g.boot { pool.removeValue(forKey: g.uuid)?.conn.close() }
+            poolLock.unlock()
+            throw error
+        }
     }
 
     /// Sends one request and returns the body of its reply. An `error` in the reply
@@ -118,7 +176,15 @@ nonisolated enum GuestChannel {
         var scratch = [UInt8](repeating: 0, count: 70 * 1024)
         while Date() < deadline {
             var pfd = pollfd(fd: fd, events: 0x0001 /*POLLIN*/, revents: 0)
-            guard poll(&pfd, 1, 250) > 0, pfd.revents & 0x0001 != 0 else { continue }
+            // One blocking wait for the whole remaining deadline (recomputed per wakeup),
+            // not 250 ms slices: a 120 s audio wait is one poll, not 480.
+            let remainingMs = Int32(max(0, deadline.timeIntervalSinceNow * 1000))
+            let polled = poll(&pfd, 1, remainingMs)
+            if polled < 0 {
+                if errno == EINTR { continue }
+                throw GuestBootError.failure("guest closed the \(kind.name) channel")
+            }
+            guard polled > 0, pfd.revents & 0x0001 != 0 else { continue }
             let n = read(fd, &scratch, scratch.count)
             guard n > 0 else { throw GuestBootError.failure("guest closed the \(kind.name) channel") }
             for frame in try decoder.feed(Data(scratch[0..<n])) {
@@ -164,7 +230,9 @@ nonisolated enum GuestChannel {
 
     /// One echo round trip: the proof the agent is alive.
     static func ping(_ g: LiveGuest, timeoutSeconds: Int = 5) throws {
-        try withConnection(g) { try echo(fd: $0, timeoutSeconds: timeoutSeconds) }
+        _ = try pooledExchange(
+            g, kind: echoKind, body: .map([("ping", .text("hallo"))]),
+            timeoutSeconds: Double(timeoutSeconds), requireAgent: false)
     }
 
     static func echo(fd: Int32, timeoutSeconds: Int = 5) throws {
@@ -179,9 +247,7 @@ nonisolated enum GuestChannel {
         let body: CBOR =
             written.map { .map([("op", .text("write")), ("text", .text($0))]) }
             ?? .map([("op", .text("read"))])
-        let reply = try withConnection(g) {
-            try exchange(clipboardKind, body: body, fd: $0, timeoutSeconds: 5)
-        }
+        let reply = try pooledExchange(g, kind: clipboardKind, body: body, timeoutSeconds: 5)
         if written != nil { return "" }
         guard let value = text("text", in: reply) else {
             throw GuestBootError.failure("guest clipboard reply omitted text")
@@ -192,7 +258,7 @@ nonisolated enum GuestChannel {
     /// Exchanges one bounded file chunk. The caller validates the transfer
     /// sequence and writes or consumes the returned bytes.
     static func fileChunk(_ g: LiveGuest, body: CBOR) throws -> CBOR {
-        try withConnection(g) { try exchange(fileKind, body: body, fd: $0, timeoutSeconds: 15) }
+        try pooledExchange(g, kind: fileKind, body: body, timeoutSeconds: 15)
     }
 
     /// Asks the guest to mount or unmount a shared folder. The body carries
@@ -200,14 +266,18 @@ nonisolated enum GuestChannel {
     /// device (SharedFolders.name). The guest may load the virtiofs module and
     /// remount the tag first, so the deadline leaves room for that.
     static func shared(_ g: LiveGuest, body: CBOR) throws -> CBOR {
-        try withConnection(g) { try exchange(sharedKind, body: body, fd: $0, timeoutSeconds: 40) }
+        try pooledExchange(g, kind: sharedKind, body: body, timeoutSeconds: 40)
     }
 
     /// Pushes the host wall clock into the guest. Called after the agent is known
     /// alive (boot and resume paths); call sites treat failure as non-fatal.
     /// `timezone` is an optional IANA zone the guest applies.
     static func timesync(_ g: LiveGuest, timeoutSeconds: Int = 5, timezone: String? = nil) throws {
-        try withConnection(g) { try timesync(fd: $0, timeoutSeconds: timeoutSeconds, timezone: timezone) }
+        var body: [(key: String, value: CBOR)] = [
+            ("epochMs", .uint(UInt64(Date().timeIntervalSince1970 * 1_000)))
+        ]
+        if let timezone { body.append(("tz", .text(timezone))) }
+        _ = try pooledExchange(g, kind: timesyncKind, body: .map(body), timeoutSeconds: Double(timeoutSeconds))
     }
 
     static func timesync(fd: Int32, timeoutSeconds: Int = 5, timezone: String? = nil) throws {
@@ -221,7 +291,8 @@ nonisolated enum GuestChannel {
     /// Ask the guest to quiesce before the host sleeps: the agent flushes its
     /// filesystem and answers, and only then does the host pause the VM.
     static func suspend(_ g: LiveGuest, timeoutSeconds: Int = 5, op: String = "quiesce") throws {
-        try withConnection(g) { try suspend(fd: $0, timeoutSeconds: timeoutSeconds, op: op) }
+        _ = try pooledExchange(
+            g, kind: suspendKind, body: .map([("op", .text(op))]), timeoutSeconds: Double(timeoutSeconds))
     }
 
     static func suspend(fd: Int32, timeoutSeconds: Int = 5, op: String = "quiesce") throws {
@@ -235,19 +306,14 @@ nonisolated enum GuestChannel {
     static func drag(_ g: LiveGuest, body: CBOR, timeoutSeconds: Int = 5, acceptError: Bool = false) throws
         -> CBOR
     {
-        try withConnection(g) {
-            try exchange(
-                dragKind, body: body, fd: $0, timeoutSeconds: Double(timeoutSeconds), acceptError: acceptError
-            )
-        }
+        try pooledExchange(
+            g, kind: dragKind, body: body, timeoutSeconds: Double(timeoutSeconds), acceptError: acceptError)
     }
 
     /// Publishes the host's printers, and collects finished jobs from the guest's
     /// spool (PrinterBridge.swift).
     static func printer(_ g: LiveGuest, body: CBOR, timeoutSeconds: Int = 10) throws -> CBOR {
-        try withConnection(g) {
-            try exchange(printerKind, body: body, fd: $0, timeoutSeconds: Double(timeoutSeconds))
-        }
+        try pooledExchange(g, kind: printerKind, body: body, timeoutSeconds: Double(timeoutSeconds))
     }
 
     /// A Windows guest runs a script for every audio op, and enable and disable
@@ -255,13 +321,11 @@ nonisolated enum GuestChannel {
     static func audio(_ g: LiveGuest, body: CBOR) throws -> CBOR {
         var seconds = 15.0
         if let op = text("op", in: body), op == "enable" || op == "disable" { seconds = 120 }
-        return try withConnection(g) { try exchange(audioKind, body: body, fd: $0, timeoutSeconds: seconds) }
+        return try pooledExchange(g, kind: audioKind, body: body, timeoutSeconds: seconds)
     }
 
     /// A display mode change, or a capture.
     static func display(_ g: LiveGuest, body: CBOR, timeoutSeconds: Int = 5) throws -> CBOR {
-        try withConnection(g) {
-            try exchange(displayKind, body: body, fd: $0, timeoutSeconds: Double(timeoutSeconds))
-        }
+        try pooledExchange(g, kind: displayKind, body: body, timeoutSeconds: Double(timeoutSeconds))
     }
 }

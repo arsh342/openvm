@@ -313,13 +313,16 @@ nonisolated final class InstallerDownloads: @unchecked Sendable {
             )
         }
 
-        try receive(resolved.url, into: part, from: have, expected: resolved.size, job: job)
+        let streamedHash = try receive(resolved.url, into: part, from: have, expected: resolved.size, job: job)
         if cancelled(job) { throw Failure.cancelled }
 
         let size =
             ((try? FileManager.default.attributesOfItem(atPath: part.path))?[.size] as? NSNumber)?.uint64Value
             ?? 0
-        let hash = try Self.sha256(of: part)
+        // The hash was updated as bytes arrived (and over any resumed prefix), so the
+        // finished file is not re-read whole just to hash it. Nil means it could not
+        // cover the whole file (already-complete part) — hash it the plain way then.
+        let hash = try streamedHash ?? Self.sha256(of: part)
         Self.log.info(
             "installer \(entry.id, privacy: .public): \(size) bytes, sha256 \(hash, privacy: .public)")
         if let wanted = resolved.size, wanted != size {
@@ -371,13 +374,26 @@ nonisolated final class InstallerDownloads: @unchecked Sendable {
     }
 
     /// Downloads into `part`, asking for the rest when `have` bytes are already there.
-    private func receive(_ url: URL, into part: URL, from have: UInt64, expected: UInt64?, job: Job) throws {
+    /// Returns the SHA-256 of the whole part when the bytes all streamed through the
+    /// hasher here (fresh, resumed-over-a-hashed-prefix, or restarted by the server);
+    /// nil when the part was already complete and the caller should hash it directly.
+    private func receive(_ url: URL, into part: URL, from have: UInt64, expected: UInt64?, job: Job) throws -> String? {
         if !FileManager.default.fileExists(atPath: part.path) {
             guard FileManager.default.createFile(atPath: part.path, contents: nil) else {
                 throw Failure.failed("could not create \(part.path)")
             }
         }
-        if let expected, have == expected { return }  // all there already: verify it
+        if let expected, have == expected { return nil }  // all there already: verify it
+        var hasher = SHA256()
+        if have > 0 {
+            // Hash the resumed prefix once, in the same pass style as the download;
+            // a server answering 200 instead of 206 resets this (see Receiver below).
+            let existing = try FileHandle(forReadingFrom: part)
+            defer { try? existing.close() }
+            while let chunk = try existing.read(upToCount: 4 << 20), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        }
         let handle: FileHandle
         do { handle = try FileHandle(forWritingTo: part) } catch {
             throw Failure.failed("could not open \(part.path): \(error)")
@@ -387,6 +403,8 @@ nonisolated final class InstallerDownloads: @unchecked Sendable {
         if have > 0 { request.setValue("bytes=\(have)-", forHTTPHeaderField: "Range") }
         let receiver = Receiver(
             file: handle, offset: have, requireHTTPS: environment.requireHTTPS, allowedHosts: nil, limit: nil)
+        receiver.onData = { chunk in hasher.update(data: chunk) }
+        receiver.onRestart = { hasher = SHA256() }
         receiver.progress = { [weak self, weak job] done, total in
             guard let self, let job else { return }
             self.lock.lock()
@@ -411,6 +429,7 @@ nonisolated final class InstallerDownloads: @unchecked Sendable {
         default: throw Failure.failed("\(url.absoluteString) answered \(receiver.status)")
         }
         if let problem = receiver.writeProblem { throw Failure.failed(problem) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     private func perform(_ request: URLRequest, receiver: Receiver, job: Job) throws {
@@ -446,6 +465,10 @@ private nonisolated final class Receiver: NSObject, URLSessionDataDelegate, @unc
     private let allowedHosts: Set<String>?
     private let limit: Int?
     var progress: ((UInt64, UInt64?) -> Void)?
+    /// Every chunk written to the file, in order (the caller's running hash lives here).
+    var onData: ((Data) -> Void)?
+    /// The server sent the whole file from byte 0 (no Range): running tallies restart.
+    var onRestart: (() -> Void)?
     private(set) var status = 0
     private(set) var body = Data()
     private(set) var received: UInt64 = 0
@@ -487,6 +510,7 @@ private nonisolated final class Receiver: NSObject, URLSessionDataDelegate, @unc
         status = http?.statusCode ?? 0
         finalHost = response.url?.host
         guard status == 200 || status == 206 else { return completionHandler(.cancel) }
+        if status == 200 { onRestart?() }  // whole file from byte 0: tallies restart
         if let file {
             // 200 means the server sent the whole file, not the rest: start the part again.
             if status == 200, offset > 0 {
@@ -513,6 +537,7 @@ private nonisolated final class Receiver: NSObject, URLSessionDataDelegate, @unc
                 dataTask.cancel()
                 return
             }
+            onData?(data)
             progress?(offset + received, total)
         } else {
             body.append(data)

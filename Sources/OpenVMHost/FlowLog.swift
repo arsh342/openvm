@@ -39,6 +39,26 @@ nonisolated final class FlowLog: @unchecked Sendable {
     private let clock: @Sendable () -> Date
     private let lock = NSLock()
     private let mergeWindow: TimeInterval = 60
+    // Shared mutable formatter, as in VmRegistry.iso8601 (and only ever touched under `lock`).
+    private nonisolated(unsafe) static let formatter = ISO8601DateFormatter()
+
+    /// A refused run being merged in memory: appended as one line when the run ends,
+    /// instead of rewriting the whole file per refused event. `entries()` overlays it,
+    /// so reads see the count immediately; a restart loses at most the unflushed count
+    /// of the current run (its first line is already pending, indistinguishable in effect).
+    private struct PendingMerge {
+        let reason: String?
+        let name: String?
+        let anchor: Date
+        var count: Int
+        let entry: Entry
+        /// Count of the file's last line when this run continues it (same refusal, still
+        /// within the window — e.g. across a restart). 0 = standalone run, shown separately.
+        let baseCount: Int
+    }
+    private var pending: [String: PendingMerge] = [:]
+    private var handles: [String: FileHandle] = [:]
+    private var sizes: [String: Int] = [:]
 
     init(root: URL, capBytes: Int = 1 << 20, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.root = root
@@ -52,31 +72,149 @@ nonisolated final class FlowLog: @unchecked Sendable {
         guard Self.validId(vm) else { return }
         let now = clock()
         let entry = Entry(
-            time: ISO8601DateFormatter().string(from: now), kind: kind, name: name.map(Self.clean),
+            time: Self.formatter.string(from: now), kind: kind, name: name.map(Self.clean),
             bytes: bytes, reason: reason.map(Self.clean), count: 1)
         lock.withLock {
-            var entries = read(vm)
-            if kind == .refused, var last = entries.last, last.kind == .refused, last.reason == entry.reason,
-                last.name == entry.name, let then = ISO8601DateFormatter().date(from: last.time),
-                now.timeIntervalSince(then) < mergeWindow
+            if kind == .refused,
+                var run = pending[vm], run.reason == entry.reason, run.name == entry.name,
+                now.timeIntervalSince(run.anchor) < mergeWindow
             {
-                last.count += 1
-                entries[entries.count - 1] = last
-            } else {
-                entries.append(entry)
+                run.count += 1
+                pending[vm] = run
+                return
             }
-            write(vm, entries)
+            flushPending(vm)
+            if kind == .refused {
+                // Continuing the file's last refused line (same reason/name, still in
+                // window — the restart case) merges into it; anything else is its own line.
+                var baseCount = 0
+                if let tail = read(vm).last, tail.kind == .refused, tail.reason == entry.reason,
+                    tail.name == entry.name,
+                    let then = Self.formatter.date(from: tail.time),
+                    now.timeIntervalSince(then) < mergeWindow
+                {
+                    baseCount = tail.count
+                }
+                pending[vm] = PendingMerge(
+                    reason: entry.reason, name: entry.name, anchor: now, count: 1, entry: entry,
+                    baseCount: baseCount)
+            } else {
+                append(vm, entry)
+            }
         }
     }
 
     func entries(_ vm: String) -> [Entry] {
         guard Self.validId(vm) else { return [] }
-        return lock.withLock { read(vm) }
+        return lock.withLock {
+            var all = read(vm)
+            if let run = pending[vm] {
+                if run.baseCount > 0, var last = all.last, last.kind == .refused,
+                    last.reason == run.reason, last.name == run.name
+                {
+                    // A run continued across a restart: its flushed line keeps its count,
+                    // this process's merges add on top (the first was already counted there).
+                    last.count = run.baseCount + run.count - 1
+                    all[all.count - 1] = last
+                } else {
+                    var merged = run.entry
+                    merged.count = run.count
+                    all.append(merged)
+                }
+            }
+            return all
+        }
     }
 
     func clear(_ vm: String) {
         guard Self.validId(vm) else { return }
-        lock.withLock { _ = try? FileManager.default.removeItem(at: file(vm)) }
+        lock.withLock {
+            pending[vm] = nil
+            closeHandle(vm)
+            sizes[vm] = nil
+            _ = try? FileManager.default.removeItem(at: file(vm))
+        }
+    }
+
+    /// Writes a finished refused run as its one merged line.
+    private func flushPending(_ vm: String) {
+        guard let run = pending[vm] else { return }
+        pending[vm] = nil
+        var entry = run.entry
+        entry.count = run.count
+        append(vm, entry)
+    }
+
+    private func append(_ vm: String, _ entry: Entry) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard var line = try? encoder.encode(entry) else { return }
+        line.append(UInt8(ascii: "\n"))
+        if sizes[vm] == nil {
+            sizes[vm] = (try? file(vm).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        }
+        if (sizes[vm] ?? 0) + line.count > capBytes, (sizes[vm] ?? 0) > 0 {
+            rebuild(vm)
+        }
+        do {
+            let handle = try ensureHandle(vm)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: line)
+            sizes[vm] = (sizes[vm] ?? 0) + line.count
+        } catch {
+            // Stale handle (file replaced/removed under us): reopen once, then give up loudly.
+            closeHandle(vm)
+            sizes[vm] = nil
+            do {
+                let handle = try ensureHandle(vm)
+                try handle.seekToEnd()
+                try handle.write(contentsOf: line)
+                sizes[vm] = line.count
+            } catch {
+                note("openvm: could not append to the flow log for \(vm): \(error)")
+            }
+        }
+    }
+
+    private func ensureHandle(_ vm: String) throws -> FileHandle {
+        if let handle = handles[vm] { return handle }
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: root.path) {
+            try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        if (try? root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) != true {
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var url = root
+            try url.setResourceValues(values)
+        }
+        let target = file(vm)
+        if !fm.fileExists(atPath: target.path) {
+            fm.createFile(atPath: target.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        let handle = try FileHandle(forWritingTo: target)
+        handles[vm] = handle
+        return handle
+    }
+
+    private func closeHandle(_ vm: String) {
+        if let handle = handles.removeValue(forKey: vm) { try? handle.close() }
+    }
+
+    /// At the cap: rewrite through the existing capped writer, trimmed to half the cap
+    /// so steady appends amortize one rebuild over half a file of new lines (and the
+    /// file is never left over the cap by the append that triggered this).
+    private func rebuild(_ vm: String) {
+        closeHandle(vm)
+        var all = read(vm)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var size = all.reduce(0) { $0 + ((try? encoder.encode($1).count) ?? 0) + 1 }
+        while size > capBytes / 2, all.count > 1 {
+            size -= ((try? encoder.encode(all.removeFirst()).count) ?? 0) + 1
+        }
+        write(vm, all)
+        sizes[vm] = (try? file(vm).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
     }
 
     /// A name or reason as it may be stored and shown: no control, line-break or direction-changing characters,
