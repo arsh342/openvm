@@ -95,6 +95,19 @@ struct WizardDownloadTests {
         #expect(model.createBlocked == "The download of Ubuntu is paused.")
     }
 
+    /// A second start while one is already following the same download (a double-tapped
+    /// Resume) must not start a second poller or a second host task.
+    @Test func aSecondStartWhileFollowingDoesNotStartAnotherPoller() async {
+        let (model, host) = await wizard()
+        host.respond("task-status", with: running(1000))
+        let following = Task { await model.chooseDownload(ubuntu) }
+        for _ in 0..<200 where model.download?.done != 1000 { try? await Task.sleep(for: .milliseconds(2)) }
+        await model.startDownload()
+        #expect(host.calls.filter { $0 == "task-start" }.count == 1)
+        await model.pauseDownload()
+        await following.value
+    }
+
     @Test func aDamagedDownloadSaysSoInPlainWordsAndCanBeTriedAgain() async {
         let (model, host) = await wizard()
         host.respond(

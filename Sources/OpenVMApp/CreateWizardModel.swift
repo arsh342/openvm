@@ -58,6 +58,7 @@ final class CreateWizardModel: ObservableObject {
             isoUnchecked = false
             isoFailure = nil
             download = nil
+            downloadFollowTask?.cancel()
         }
     }
     @Published var name = ""
@@ -101,6 +102,17 @@ final class CreateWizardModel: ObservableObject {
     private var cancelled = false
     private var mediaTask: String?
     private var mediaFinished = false
+    /// The one task following the installer download, and which download it is for.
+    /// `startDownload` guards on it, so a double-tapped Resume cannot start a second
+    /// poller for the same download; cancelling the wizard cancels it instead of
+    /// leaving it to notice on some later poll.
+    private var downloadFollowTask: Task<Void, Never>?
+    private var downloadFollowToken: UUID?
+    private var followedEntryID: String?
+    /// The create run (`create()`'s work), so `cancel()` can stop its polls at once
+    /// instead of polling beside it while it winds down.
+    private var runTask: Task<Void, Never>?
+    private var runToken: UUID?
 
     init(
         transport: any HostTransport, existingNames: [String], pollInterval: Duration = .seconds(1),
@@ -191,6 +203,7 @@ final class CreateWizardModel: ObservableObject {
     /// a usable one moves the wizard on. This is what makes the gallery one step instead of two.
     func useInstaller(_ path: String) async {
         download = nil  // a file of the person's own replaces a download; the host keeps the download
+        downloadFollowTask?.cancel()
         isoPath = path
         iso = .checking
         isoFailure = nil
@@ -243,14 +256,47 @@ final class CreateWizardModel: ObservableObject {
     }
 
     /// Starts the download, or picks it up, and follows it until it stops.
+    ///
+    /// The following runs in one stored task: calling this again while that task is
+    /// already following this download (a double-tapped Resume) is a no-op, and
+    /// following a different download replaces the old follow instead of running two
+    /// pollers. The caller still waits for the follow to finish, as before.
     func startDownload() async {
-        guard var current = download else { return }
+        guard download != nil else { return }
+        if let existing = downloadFollowTask {
+            if followedEntryID == download?.entry.id { return }  // already following this one
+            existing.cancel()
+            await existing.value
+            guard download != nil, downloadFollowTask == nil else { return }
+        }
+        guard let current = download else { return }
+        let token = UUID()
+        followedEntryID = current.entry.id
+        downloadFollowToken = token
+        let entryID = current.entry.id
+        let task = Task { await self.followDownload(token: token, entryID: entryID) }
+        downloadFollowTask = task
+        await task.value
+    }
+
+    /// The download poller proper: starts the host task and mirrors its status into
+    /// `download` until it stops, the download is replaced, or this task is cancelled
+    /// (pause, wizard cancel, window close) — cancellation is a quiet exit, not a failure.
+    private func followDownload(token: UUID, entryID: String) async {
+        defer {
+            if downloadFollowToken == token {
+                downloadFollowTask = nil
+                downloadFollowToken = nil
+                followedEntryID = nil
+            }
+        }
         do {
             let started = try await transport.send(
-                "task-start", [("kind", .text("fetch-iso")), ("entry", .text(current.entry.id))])
+                "task-start", [("kind", .text("fetch-iso")), ("entry", .text(entryID))])
             guard case .text(let id)? = DaemonClient.field(started, "taskId") else {
                 throw HostError.remote("The host did not start the download.")
             }
+            guard var current = download, current.entry.id == entryID else { return }
             current.taskId = id
             current.state = .running
             download = current
@@ -276,11 +322,17 @@ final class CreateWizardModel: ObservableObject {
                 case "cancelled": fresh.state = .paused
                 default: break
                 }
-                download = fresh
+                if fresh != download { download = fresh }  // unchanged numbers do not republish
                 if fresh.state == .running { try await Task.sleep(for: pollInterval) }
             }
+        } catch is CancellationError {
+            // Paused or cancelled on purpose. A status that landed after the pause was
+            // set may have overwritten it with "running"; settle it back, so the wizard
+            // never shows a download running with nobody following it.
+            if download?.entry.id == entryID, download?.state == .running { download?.state = .paused }
+            return
         } catch {
-            guard var failed = download else { return }
+            guard var failed = download, failed.entry.id == entryID else { return }
             failed.state = .failed(
                 FailureMessage.of(code: "download-failed", details: "\(error)", page: failed.entry.page))
             download = failed
@@ -292,6 +344,7 @@ final class CreateWizardModel: ObservableObject {
         guard let id = download?.taskId, download?.state == .running else { return }
         _ = try? await transport.send("task-cancel", [("taskId", .text(id))])
         if download?.taskId == id { download?.state = .paused }
+        downloadFollowTask?.cancel()  // wakes the poller now; it exits quietly (see followDownload)
     }
 
     /// Why Create must wait, or nil: the installer is still downloading, or its download stopped.
@@ -308,6 +361,7 @@ final class CreateWizardModel: ObservableObject {
     /// A tile was chosen: the installer page is next, where its file is brought in.
     func chooseSystem(_ system: OS) {
         download = nil
+        downloadFollowTask?.cancel()
         os = system
         page = .source
     }
@@ -462,8 +516,23 @@ final class CreateWizardModel: ObservableObject {
     }
 
     /// Does everything the pages asked for. Stops, quietly, if cancelled; says why if it fails.
+    ///
+    /// The work runs in one stored task (see `runTask`): the caller still waits for it,
+    /// but `cancel()` can stop its polling at once instead of polling beside it.
     func create() async {
         guard page == .summary, createBlocked == nil else { return }
+        let token = UUID()
+        runToken = token
+        let task = Task { await self.runCreate() }
+        runTask = task
+        await task.value
+        if runToken == token {
+            runTask = nil
+            runToken = nil
+        }
+    }
+
+    private func runCreate() async {
         cancelled = false
         createdName = nil
         mediaTask = nil
@@ -523,7 +592,8 @@ final class CreateWizardModel: ObservableObject {
         while true {
             try check()
             let status = try await transport.send("task-status", [("taskId", .text(id))])
-            progress = text(status, "progress")
+            let shown = text(status, "progress")
+            if shown != progress { progress = shown }  // an unchanged line does not republish every second
             switch text(status, "state") {
             case "done":
                 mediaFinished = true
@@ -533,7 +603,7 @@ final class CreateWizardModel: ObservableObject {
                 mediaFinished = true
                 let why = text(status, "error")
                 throw HostError.remote(
-                    "Preparing the installation media failed: \(why.isEmpty ? progress : why)")
+                    "Preparing the installation media failed: \(why.isEmpty ? shown : why)")
             case "cancelled":
                 mediaFinished = true
                 throw Cancelled()
@@ -573,7 +643,13 @@ final class CreateWizardModel: ObservableObject {
             cancelled = true
             if let id = mediaTask, !mediaFinished {
                 _ = try? await transport.send("task-cancel", [("taskId", .text(id))])
+                // Stop the run's own polling first, so the wait below is the only poller
+                // left. It is not awaited here: during the install phase the run is blocked
+                // in a host call that only removeVM's stop releases.
+                runTask?.cancel()
                 await waitForTaskToStop(id)
+            } else {
+                runTask?.cancel()
             }
             if let name = createdName { await removeVM(name) }
         }
@@ -585,6 +661,10 @@ final class CreateWizardModel: ObservableObject {
     /// keeps what it has, so choosing the same system again picks up where it stopped.
     func stopDownload() async {
         if download?.state == .running { await pauseDownload() }
+        if let follow = downloadFollowTask {
+            follow.cancel()
+            await follow.value  // the poller is really done before the wizard forgets the download
+        }
         download = nil
     }
 
@@ -617,16 +697,24 @@ final class CreateWizardModel: ObservableObject {
     /// Delete answers "busy" while a cancelled start is still unwinding, so it is retried.
     private func removeVM(_ name: String) async {
         _ = try? await transport.send("stop", [("id", .text(name))])
-        for _ in 0..<600 {
+        // Both waits keep the old overall bound (600 polls at the poll interval) but back
+        // off: a VM that is slow to stop is checked at growing gaps, not every second
+        // for ten minutes.
+        let stopDeadline = ContinuousClock.now + pollInterval * 600
+        var wait = pollInterval
+        while ContinuousClock.now < stopDeadline {
             guard let listed = try? await transport.listVMs(),
                 let vm = listed.first(where: { $0.name == name })
             else {
                 break
             }
             if vm.state == .stopped && vm.activity == nil { break }
-            try? await Task.sleep(for: pollInterval)
+            try? await Task.sleep(for: wait)
+            wait = min(wait * 2, pollInterval * 5)
         }
-        for _ in 0..<600 {
+        let deleteDeadline = ContinuousClock.now + pollInterval * 600
+        wait = pollInterval
+        while ContinuousClock.now < deleteDeadline {
             do {
                 _ = try await transport.send("delete", [("id", .text(name))])
                 createdName = nil
@@ -636,7 +724,8 @@ final class CreateWizardModel: ObservableObject {
                     FileHandle.standardError.write(Data("openvm: could not remove \(name): \(error)\n".utf8))
                     return
                 }
-                try? await Task.sleep(for: pollInterval)
+                try? await Task.sleep(for: wait)
+                wait = min(wait * 2, pollInterval * 5)
             }
         }
     }
